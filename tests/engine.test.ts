@@ -468,3 +468,23 @@ describe("philosopher's arena", () => {
     ).rejects.toThrow(/few words/);
   });
 });
+
+describe("finish button", () => {
+  it("wraps up even when the coach spoke last", async () => {
+    const { FINISH_MESSAGE } = await import("../src/server/coach/prompt.js");
+    for (const [mode, persona, topic] of [
+      ["opinion_defense", "skeptic", { contentId: await topicId("topic") }],
+      ["philosopher_arena", "philosopher", { philosopherId: "socrates", questionId: "socrates-know-nothing" }],
+    ] as const) {
+      const k = await kid("Ana", "older");
+      const s = await ctx.engine.createSession({ kidIds: [k.id], persona, mode, topic });
+      await ctx.engine.start(s.id, collect().sink);
+      await ctx.engine.kidTurn(s.id, { text: "Because it is fair to everyone." }, collect().sink);
+      const c = collect();
+      await ctx.engine.finish(s.id, c.sink);
+      const done = c.events.find((e) => e.type === "done") as Extract<TurnEvent, { type: "done" }>;
+      expect(done?.ended, JSON.stringify(c.events)).toBe(true);
+      expect(ctx.llm.calls.at(-1)!.messages.at(-1)).toEqual({ role: "user", content: FINISH_MESSAGE });
+    }
+  });
+});

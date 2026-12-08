@@ -111,15 +111,20 @@ export interface HistoryTurn {
 export const START_MESSAGE = "(The kid has opened the app and is ready to begin.)";
 
 /** Converts stored turns into Messages API history. Always starts with a user message. */
+/** Shown to the model when the conversation would otherwise end on the coach's own message (e.g. the kid tapped Finish). */
+export const FINISH_MESSAGE = "[The kid tapped Finish to wrap up the session now.]";
+
 export function buildMessages(history: HistoryTurn[], multiSpeaker: boolean): Anthropic.MessageParam[] {
-  const msgs: Anthropic.MessageParam[] = [{ role: "user", content: START_MESSAGE }];
+  const msgs: { role: "user" | "assistant"; content: string }[] = [{ role: "user", content: START_MESSAGE }];
   for (const t of history) {
-    if (t.role === "coach") {
-      msgs.push({ role: "assistant", content: t.text });
-    } else {
-      const text = multiSpeaker && t.speakerName ? `[${t.speakerName}]: ${t.text}` : t.text;
-      msgs.push({ role: "user", content: text });
-    }
+    const role = t.role === "coach" ? "assistant" : "user";
+    const text = role === "user" && multiSpeaker && t.speakerName ? `[${t.speakerName}]: ${t.text}` : t.text;
+    const last = msgs[msgs.length - 1];
+    // The API needs alternating roles, so back-to-back turns from one side are joined.
+    if (last.role === role) last.content += `\n\n${text}`;
+    else msgs.push({ role, content: text });
   }
+  // The model can't continue its own message, so the conversation must end with the kid's side.
+  if (msgs[msgs.length - 1].role === "assistant") msgs.push({ role: "user", content: FINISH_MESSAGE });
   return msgs;
 }

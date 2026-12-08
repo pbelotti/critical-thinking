@@ -99,6 +99,11 @@ export class FakeLlm implements LlmProvider {
 
   async streamReply(req: ChatRequest, onText: (delta: string) => void): Promise<ChatResult> {
     this.calls.push(req);
+    // Same rules as the real API: roles alternate, start and end with the user.
+    req.messages.forEach((m, i) => {
+      if (m.role !== (i % 2 === 0 ? "user" : "assistant")) throw new Error(`Fake LLM: message ${i} has role ${m.role}; roles must alternate starting with user.`);
+    });
+    if (req.messages.at(-1)?.role !== "user") throw new Error("Fake LLM: this model does not support assistant message prefill.");
     const isRecap = /CURRENT STEP \((Recap|Scores)\)/.test(req.step);
     const text = isRecap
       ? "Great work today. Your strongest moment was when you gave a clear reason. Next time, try adding an example. Here's something to think about: what would change your mind? Bye for now!"
