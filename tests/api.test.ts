@@ -156,7 +156,9 @@ describe("voice options", () => {
     const preview = await ctx.app.inject({ method: "POST", url: "/api/voice-preview", headers: { cookie }, payload: { persona: "skeptic", voice: { accent: "british", gender: "male", age: "teen" } } });
     expect(preview.statusCode).toBe(200);
     expect(preview.json().audio).toBeTruthy();
-    expect(ctx.tts.spoken.at(-1)!.text).toContain("real talk");
+    // A British teen uses British slang, not American.
+    expect(ctx.tts.spoken.at(-1)!.text).toContain("innit");
+    expect(ctx.tts.spoken.at(-1)!.text).not.toMatch(/real talk|lowkey|no cap/i);
 
     const bad = await ctx.app.inject({ method: "POST", url: "/api/voice-preview", headers: { cookie }, payload: { persona: "skeptic", voice: { accent: "martian", gender: "male", age: "teen" } } });
     expect(bad.statusCode).toBe(400);

@@ -14,7 +14,7 @@ import { checkContent } from "./coach/safety.js";
 import type { LlmProvider } from "./providers/llm.js";
 import type { SttProvider, TtsProvider } from "./providers/speech.js";
 import { kidProgress } from "./progress.js";
-import { ACCENTS, DEFAULT_VOICE, PREVIEW_LINES, VoiceCatalog } from "./coach/voices.js";
+import { ACCENTS, DEFAULT_VOICE, previewLine, VoiceCatalog } from "./coach/voices.js";
 import { PHILOSOPHERS } from "./coach/philosophers.js";
 import { CLUSTERS, LINKS, QUESTION_TAGS, TOPICS } from "./coach/philosophy-map.js";
 import { getArchetype, PhilosopherVoices } from "./coach/philosopher-voices.js";
@@ -276,10 +276,10 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
       if (!previewLimiter.allow(`preview:${req.ip}`)) throw new EngineError(429, "Let's save the voices for the real game!");
       const body = previewSchema.parse(req.body);
       if (!tts) return { audio: null };
-      const persona = body.persona as keyof typeof PREVIEW_LINES;
+      const persona = body.persona as Parameters<typeof previewLine>[0];
       const voice = voices.pick(body.voice, persona);
-      const text = PREVIEW_LINES[persona][body.voice.age];
-      const key = `${voice.id}|${persona}|${body.voice.age}`;
+      const text = previewLine(persona, body.voice);
+      const key = `${voice.id}|${persona}|${body.voice.age}|${body.voice.accent}`;
       let audio = previewCache.get(key);
       if (!audio) {
         try {

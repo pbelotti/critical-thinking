@@ -44,7 +44,50 @@ const ACCENT_FLAVOR: Record<string, string> = {
   indian: "You speak with an Indian English accent; keep vocabulary natural and friendly.",
 };
 
-export const TEEN_STYLE = `VOICE STYLE: You are a teenage version of this character, about 16 years old. Keep exactly the same depth and rigor of questioning and the same rules, but talk the way a friendly older teen talks: casual, contractions, short punchy sentences, relaxed openers like "okay but", "wait," or "real talk". Now and then (about once every two or three replies, never more than one per reply) use a bit of current, clean teen slang such as "lowkey", "no cap", "fair", "that's valid", "bet", "it's giving", "vibe check" or "W take". Slang must never be crude, mean, romantic or sarcastic toward the kid, never replace a real question or reason, and never be overdone. If your persona comes from another time, you have picked up modern teen slang since arriving and are proud of it.`;
+/** Clean, current teen slang a teenager from each place would really use. */
+export const TEEN_SLANG: Record<string, { words: string; openers: string; avoid?: string }> = {
+  american: {
+    words: '"lowkey", "no cap", "fair", "that\'s valid", "bet", "it\'s giving", "vibe check", "W take"',
+    openers: '"okay but", "wait,", "real talk"',
+  },
+  british: {
+    words: '"innit", "proper" (as in "proper good"), "peak" (bad luck), "bare" (loads of), "deffo", "sound", "mint", "that\'s mad", "fair play", "long" (tedious), "calm" (no problem)',
+    openers: '"right, so", "hold on,", "honestly,"',
+    avoid: '"lowkey", "no cap", "bet", "it\'s giving", "W take" and other American slang',
+  },
+  australian: {
+    words: '"heaps" (as in "heaps good"), "reckon", "keen", "legit", "sus", "deadset", "stoked", "yeah nah", "how good is that", "no worries", "mate"',
+    openers: '"righto,", "hang on,", "yeah nah, but"',
+    avoid: '"lowkey", "no cap", "bet", "it\'s giving", "W take" and other American slang',
+  },
+  irish: {
+    words: '"grand", "deadly" (great), "class", "savage" (brilliant), "gas" (funny), "fair play", "sound", "your man"',
+    openers: '"ah here,", "hang on,", "sure look,"',
+    avoid: '"lowkey", "no cap", "bet", "it\'s giving", "W take" and other American slang',
+  },
+  scottish: {
+    words: '"wee", "aye", "pure" (as in "pure brilliant"), "dead" (as in "dead good"), "braw", "magic", "mint"',
+    openers: '"right, see,", "haud on,", "aye but"',
+    avoid: '"lowkey", "no cap", "bet", "it\'s giving", "W take" and other American slang',
+  },
+  indian: {
+    words: '"yaar", "pakka" (for sure), "full on", "too good", "solid", "what\'s the scene", "chill"',
+    openers: '"arre, wait,", "okay but", "see,"',
+    avoid: '"lowkey", "no cap", "it\'s giving", "W take" and other American slang',
+  },
+};
+
+export function teenStyle(accent = "american"): string {
+  const slang = TEEN_SLANG[accent] ?? TEEN_SLANG.american;
+  return [
+    `VOICE STYLE: You are a teenage version of this character, about 16 years old. Keep exactly the same depth and rigor of questioning and the same rules, but talk the way a friendly older teen from there talks: casual, contractions, short punchy sentences, relaxed openers like ${slang.openers}.`,
+    `Now and then (about once every two or three replies, never more than one per reply) use a bit of clean, local teen slang that a real teenager from there would say, such as ${slang.words}.`,
+    slang.avoid ? `Never use ${slang.avoid}; a teenager from there wouldn't say it.` : "",
+    "Slang must never be crude, mean, romantic or sarcastic toward the kid, never replace a real question or reason, and never be overdone. If your persona comes from another time, you have picked up modern teen slang since arriving and are proud of it.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 /** The stable part of the system prompt (cacheable across turns). */
 export function philosopherPersona(p: Philosopher): string {
@@ -91,7 +134,7 @@ export function buildSystemPrompt(input: PromptInput): string {
     LEVEL_GUIDE[input.level],
     who,
     "",
-    ...(input.voice?.age === "teen" ? [TEEN_STYLE] : []),
+    ...(input.voice?.age === "teen" ? [teenStyle(input.voice.accent)] : []),
     ...(input.voice && ACCENT_FLAVOR[input.voice.accent] ? [ACCENT_FLAVOR[input.voice.accent]] : []),
     "Each turn you will receive a CURRENT STEP instruction from the app. Follow it exactly; it tells you which part of the activity you are in.",
   ].join("\n");

@@ -234,3 +234,22 @@ describe("arena map content", async () => {
     }
   });
 });
+
+describe("teen slang by accent", async () => {
+  const { teenStyle, TEEN_SLANG } = await import("../src/server/coach/prompt.js");
+  const { ACCENTS, previewLine } = await import("../src/server/coach/voices.js");
+  it("uses local slang and keeps American slang out of other accents", () => {
+    expect(teenStyle("american")).toContain("lowkey");
+    for (const a of ACCENTS.filter((x) => x.id !== "american")) {
+      expect(TEEN_SLANG[a.id], a.id).toBeTruthy();
+      const style = teenStyle(a.id);
+      expect(style.split("Never use")[0], a.id).not.toMatch(/lowkey|no cap/);
+      expect(style, a.id).toMatch(/Never use .*lowkey/);
+      for (const persona of ["skeptic", "detective", "time_traveler", "devils_advocate"] as const) {
+        expect(previewLine(persona, { accent: a.id, age: "teen" }), `${a.id} ${persona}`).not.toMatch(/lowkey|no cap|real talk|\bbet\b/i);
+      }
+    }
+    expect(teenStyle("british")).toContain("innit");
+    expect(teenStyle("australian")).toContain("heaps");
+  });
+});

@@ -157,21 +157,54 @@ export async function fetchAccountVoices(apiKey: string): Promise<VoiceEntry[]> 
   return parseVoiceList(await res.json());
 }
 
-export const PREVIEW_LINES: Record<PersonaId, { adult: string; teen: string }> = {
-  skeptic: {
-    adult: "Hi! I'm the Skeptic. Tell me what you think, and I'll ask: how do you know?",
-    teen: "Hey! I'm the Skeptic. Okay, real talk, what do you think? And how do you actually know?",
+const ADULT_PREVIEW: Record<PersonaId, string> = {
+  skeptic: "Hi! I'm the Skeptic. Tell me what you think, and I'll ask: how do you know?",
+  detective: "Detective here. Every claim is a case. Shall we look for the evidence?",
+  time_traveler: "Good heavens! I've just arrived from the year 1825. Would you explain your world to me?",
+  devils_advocate: "I'm the Devil's Advocate. Whatever side you pick, I'll argue the other one. Ready?",
+};
+
+/** Teen sample lines in each place's own teen slang (a British teen wouldn't say "lowkey"). */
+const TEEN_PREVIEW: Record<string, Record<PersonaId, string>> = {
+  american: {
+    skeptic: "Hey! I'm the Skeptic. Okay, real talk, what do you think? And how do you actually know?",
+    detective: "Detective here. Every claim's a case, no cap. Let's go find the evidence.",
+    time_traveler: "Whoa, I just got here from 1825. Lowkey confused. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side, and I'll argue the other one. Bet you can't beat me!",
   },
-  detective: {
-    adult: "Detective here. Every claim is a case. Shall we look for the evidence?",
-    teen: "Detective here. Every claim's a case, no cap. Let's go find the evidence.",
+  british: {
+    skeptic: "Hiya! I'm the Skeptic. Right, so what do you reckon? And how do you actually know, innit?",
+    detective: "Detective here. Every claim's a case, deffo. Let's go find the proper evidence.",
+    time_traveler: "Hold on, I've just got here from 1825. This is mad. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side, and I'll argue the other one. Fair play if you beat me!",
   },
-  time_traveler: {
-    adult: "Good heavens! I've just arrived from the year 1825. Would you explain your world to me?",
-    teen: "Whoa, I just got here from 1825. Lowkey confused. Can you explain your world to me?",
+  australian: {
+    skeptic: "G'day! I'm the Skeptic. Righto, what do you reckon? And how do you actually know?",
+    detective: "Detective here. Every claim's a case, legit. Let's go find the evidence, mate.",
+    time_traveler: "Hang on, I just got here from 1825. Heaps confused. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side and I'll argue the other one. Reckon you can beat me?",
   },
-  devils_advocate: {
-    adult: "I'm the Devil's Advocate. Whatever side you pick, I'll argue the other one. Ready?",
-    teen: "I'm the Devil's Advocate. Pick a side, and I'll argue the other one. Bet you can't beat me!",
+  irish: {
+    skeptic: "Hiya! I'm the Skeptic. Go on so, what do you think? And how do you actually know?",
+    detective: "Detective here. Every claim's a case, grand. Let's go find the evidence.",
+    time_traveler: "Ah here, I've just landed from 1825. It's gas. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side and I'll argue the other one. Fair play if you beat me!",
+  },
+  scottish: {
+    skeptic: "Hiya! I'm the Skeptic. Right, see, what do you think? And how do you actually know?",
+    detective: "Detective here. Every claim's a case, aye. Let's go find the evidence.",
+    time_traveler: "Haud on, I've just got here from 1825. Pure confused. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side and I'll argue the other one. Think you can beat me?",
+  },
+  indian: {
+    skeptic: "Hey! I'm the Skeptic. Okay yaar, what do you think? And how do you actually know?",
+    detective: "Detective here. Every claim's a case, pakka. Let's go find the evidence.",
+    time_traveler: "Arre, wait, I just got here from 1825. Full on confused. Can you explain your world to me?",
+    devils_advocate: "I'm the Devil's Advocate. Pick a side and I'll argue the other one. Think you can beat me?",
   },
 };
+
+export function previewLine(persona: PersonaId, prefs: Pick<VoicePrefs, "accent" | "age">): string {
+  if (prefs.age !== "teen") return ADULT_PREVIEW[persona];
+  return (TEEN_PREVIEW[prefs.accent] ?? TEEN_PREVIEW.american)[persona];
+}
