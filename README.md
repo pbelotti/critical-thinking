@@ -25,8 +25,18 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 | 🎩 Spot the trick | Find the reasoning trick (fallacy) hidden in each argument |
 | 📰 Headline check | Investigate a headline or ad: who made it, what's missing |
 | 🍽️ Dinner-table debate | Two kids, one device, scored on reasoning, not loudness |
+| 🏛️ Philosopher's Arena | Debate a famous philosopher who defends their real view (see below) |
 
-**Content:** 30 debate questions, 11 fallacies (6 for younger kids), 25 made-up headlines and ads. Parents can add more; kids can suggest topics for a parent to approve.
+**Philosopher's Arena:** 116 philosophers, from Laozi and Socrates to Peter Singer and Byung-Chul Han, based on the thinkers covered by the *Philosophize This!* podcast. A few were left out because they are mainly novelists, very niche, or their topics don't suit kids. Each has:
+- a cartoon portrait drawn from their famous portraits or busts (`web/src/portrait.ts`), when and where they lived, their big idea and a fun fact;
+- 3–4 debate questions at three levels: 🌱 Starter (everyday life), 🌿 Thinker, 🌳 Deep dive. Kids can also bring their own question;
+- a voice matched to their origin and age (Socrates is an elderly Greek man).
+
+The philosopher always defends their real historical position. They may admit a point is strong, but they never switch sides. At the end they step out of character to explain what they really believed, a famous objection, and the kid's best move. Content lives in `src/server/coach/content/philosophers-*.ts` (writing rules: `docs/philosopher-content-brief.md`).
+
+**Philosopher voices:** each voice type (34 are used) is created once with ElevenLabs Voice Design from a written description, then reused. In the Parent area → Status, press **Create voices**. Your ElevenLabs API key needs the **Voices: Write** permission (and **Voices: Read** for the account voice list), and your plan needs enough custom voice slots. Until the voices are created, the closest standard voice is used.
+
+**Content:** 116 philosophers with 360 questions, 30 debate questions, 11 fallacies (6 for younger kids), 25 made-up headlines and ads. Parents can add more; kids can suggest topics for a parent to approve.
 
 **Safety:**
 - A family password unlocks the app, and a separate parent PIN protects the parent area.
@@ -38,7 +48,7 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 
 **Game layer:**
 - **Referee tug-of-war:** an independent referee (a separate small model call, not the coach) judges each exchange and pulls the rope toward the kid for good thinking moves (a reason, evidence, a fair version of the other side, changing their mind for a good reason, spotting a trick) or toward the coach when the kid dodges. In dinner-table mode the rope is kid against kid. It only shows progress and has no effect on the conversation. Parents see every call in the transcript.
-- **XP, levels, streaks and 12 badges** per kid, worked out from session history. The recap shows stars, XP earned, level-ups and new badges, with confetti.
+- **XP, levels, streaks and 14 badges** per kid, worked out from session history. The recap shows stars, XP earned, level-ups and new badges, with confetti.
 - **Custom characters:** each coach and game has its own illustration (vector art in `web/src/art.ts`, no image files).
 - **Coach voice picker:** kids choose an accent, a female or male voice, and Adult or Teenager. Teen coaches ask the same questions but talk more casually, with clean teen slang now and then. The server reads the ElevenLabs account's voice list at startup and matches voices by their labels; if that fails it uses a built-in list of ElevenLabs premade voices. A "Hear it" button plays a short sample.
 - A mobile-first design with a big mic button, an animated coach, sound effects (mute toggle) and support for reduced motion.
