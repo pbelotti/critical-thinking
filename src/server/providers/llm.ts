@@ -121,6 +121,10 @@ export class FakeLlm implements LlmProvider {
 function defaultFakeJson(req: JsonRequest): unknown {
   const props = (req.schema as { properties?: Record<string, unknown> }).properties ?? {};
   if ("flag" in props) return { flag: "none", note: "" };
+  if ("pull" in props) {
+    const pullEnum = (props.pull as { enum: string[] }).enum;
+    return { pull: pullEnum[0], points: 2, move: "gave_reason", comment: "Nice pull with a real reason!" };
+  }
   if ("allowed" in props) return { allowed: true, reason: "" };
   if ("scores" in props) return { scores: [] };
   if ("summary" in props) {

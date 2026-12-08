@@ -91,6 +91,21 @@ export function isPersonaId(v: unknown): v is PersonaId {
   return typeof v === "string" && v in PERSONAS;
 }
 
-export function personaAllowed(persona: PersonaId, level: Level, unlocked: string[]): boolean {
+/** Level default, then explicit parent overrides: a block always wins over an unlock. */
+export function personaAllowed(persona: PersonaId, level: Level, unlocked: string[], locked: string[] = []): boolean {
+  if (locked.includes(persona)) return false;
   return PERSONAS[persona].defaultLevels.includes(level) || unlocked.includes(persona);
+}
+
+/** Turns "allowed or not" from the parent form into stored overrides relative to the level default. */
+export function personaOverrides(level: Level, allowed: Record<string, boolean>): { unlocked: PersonaId[]; locked: PersonaId[] } {
+  const unlocked: PersonaId[] = [];
+  const locked: PersonaId[] = [];
+  for (const id of Object.keys(PERSONAS) as PersonaId[]) {
+    if (!(id in allowed)) continue;
+    const byDefault = PERSONAS[id].defaultLevels.includes(level);
+    if (allowed[id] && !byDefault) unlocked.push(id);
+    if (!allowed[id] && byDefault) locked.push(id);
+  }
+  return { unlocked, locked };
 }

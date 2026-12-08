@@ -274,3 +274,116 @@ describe("voice output", () => {
     expect(turns[0].llmFirstTokenMs).not.toBeNull();
   });
 });
+
+describe("persona permissions (parent allow/block)", () => {
+  it("a parent can block the Devil's Advocate for an older kid, and allow it for a younger kid", async () => {
+    const { personaOverrides } = await import("../src/server/coach/personas.js");
+    const blocked = personaOverrides("older", { devils_advocate: false });
+    const older = await ctx.store.createKid({ name: "Ana", level: "older", color: "#4f7cff", dailyMinutesCap: 30, unlockedPersonas: blocked.unlocked, lockedPersonas: blocked.locked });
+    await expect(ctx.engine.createSession({ kidIds: [older.id], persona: "devils_advocate", mode: "switch_sides", topic: { contentId: await topicId("topic") } })).rejects.toThrow(/locked/);
+    const allowed = personaOverrides("younger", { devils_advocate: true });
+    const younger = await ctx.store.createKid({ name: "Leo", level: "younger", color: "#4f7cff", dailyMinutesCap: 30, unlockedPersonas: allowed.unlocked, lockedPersonas: allowed.locked });
+    const s = await ctx.engine.createSession({ kidIds: [younger.id], persona: "devils_advocate", mode: "switch_sides", topic: { contentId: await topicId("topic") } });
+    expect(s.persona).toBe("devils_advocate");
+  });
+
+  it("dinner-table respects a block on either kid", async () => {
+    const { personaOverrides } = await import("../src/server/coach/personas.js");
+    const o = personaOverrides("older", { skeptic: false });
+    const a = await ctx.store.createKid({ name: "Ana", level: "older", color: "#4f7cff", dailyMinutesCap: 30, unlockedPersonas: o.unlocked, lockedPersonas: o.locked });
+    const b = await kid("Leo", "older");
+    await expect(ctx.engine.createSession({ kidIds: [a.id, b.id], persona: "skeptic", mode: "dinner_table", topic: { contentId: await topicId("topic") } })).rejects.toThrow(/locked for Ana/);
+  });
+});
+
+describe("referee tug-of-war", () => {
+  it("moves the rope after each kid turn and sends a referee event before 'done'", async () => {
+    const k = await kid("Ana", "older");
+    const calls = [
+      { pull: "kid", points: 3, move: "used_evidence", comment: "Huge pull!" },
+      { pull: "coach", points: 3, move: "dodged", comment: "The coach tugs back." },
+    ];
+    let i = 0;
+    ctx.llm.jsonResponder = (req) => {
+      const props = (req.schema as { properties: Record<string, unknown> }).properties;
+      if ("pull" in props) return calls[i++];
+      if ("flag" in props) return { flag: "none", note: "" };
+      return { summary: "s", strengths: [], growth: [], dinnerQuestion: "q" };
+    };
+    const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "opinion_defense", topic: { contentId: await topicId("topic") } });
+    await ctx.engine.start(s.id, () => {});
+    const c1 = collect();
+    await ctx.engine.kidTurn(s.id, { text: "Studies show dogs lower stress." }, c1.sink);
+    const types = c1.events.map((e) => e.type);
+    expect(types.indexOf("referee")).toBeGreaterThan(-1);
+    expect(types.indexOf("referee")).toBeLessThan(types.indexOf("done"));
+    const ref = c1.events.find((e) => e.type === "referee") as Extract<TurnEvent, { type: "referee" }>;
+    expect(ref).toMatchObject({ rope: 24, delta: 24, label: "Used evidence" });
+    expect((c1.events.at(-1) as Extract<TurnEvent, { type: "done" }>).rope).toBe(24);
+
+    const c2 = collect();
+    await ctx.engine.kidTurn(s.id, { text: "whatever" }, c2.sink);
+    const ref2 = c2.events.find((e) => e.type === "referee") as Extract<TurnEvent, { type: "referee" }>;
+    expect(ref2.delta).toBe(-16); // coach capped at 2 points
+    expect(ref2.rope).toBe(8);
+    expect((await ctx.store.getSession(s.id))!.state.rope).toBe(8);
+    const turns = await ctx.store.listTurns(s.id);
+    expect(turns.filter((t) => t.referee).map((t) => t.referee!.move)).toEqual(["used_evidence", "dodged"]);
+  });
+
+  it("pulls toward the kid who reasoned better in dinner-table", async () => {
+    const a = await kid("Ana", "older");
+    const b = await kid("Leo", "older");
+    const s = await ctx.engine.createSession({ kidIds: [a.id, b.id], persona: "skeptic", mode: "dinner_table", topic: { contentId: await topicId("topic") } });
+    const second = s.state.sides![1].kidId;
+    ctx.llm.jsonResponder = (req) => {
+      const props = (req.schema as { properties: Record<string, unknown> }).properties;
+      if ("pull" in props) return { pull: String(second), points: 2, move: "answered_challenge", comment: "Nice!" };
+      return { flag: "none", note: "" };
+    };
+    await ctx.engine.start(s.id, () => {});
+    const c = collect();
+    await ctx.engine.kidTurn(s.id, { text: "I disagree because...", speakerKidId: second }, c.sink);
+    const ref = c.events.find((e) => e.type === "referee") as Extract<TurnEvent, { type: "referee" }>;
+    expect(ref.rope).toBe(-16); // negative = toward the second kid
+  });
+
+  it("never lets the referee speak when the safety check pauses a session", async () => {
+    const k = await kid("Leo", "younger");
+    ctx.llm.jsonResponder = (req) => {
+      const props = (req.schema as { properties: Record<string, unknown> }).properties;
+      if ("flag" in props) return { flag: "unsafe", note: "x" };
+      if ("pull" in props) return { pull: "kid", points: 2, move: "gave_reason", comment: "c" };
+      return { summary: "s", strengths: [], growth: [], dinnerQuestion: "q" };
+    };
+    const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "opinion_defense", topic: { contentId: await topicId("topic") } });
+    await ctx.engine.start(s.id, () => {});
+    const c = collect();
+    await ctx.engine.kidTurn(s.id, { text: "something worrying" }, c.sink);
+    expect(c.events.map((e) => e.type)).not.toContain("referee");
+  });
+});
+
+describe("kid progress", () => {
+  it("earns XP, levels and badges from referee calls and finished sessions", async () => {
+    const { kidProgress } = await import("../src/server/progress.js");
+    const k = await kid("Ana", "older");
+    ctx.llm.jsonResponder = (req) => {
+      const props = (req.schema as { properties: Record<string, unknown> }).properties;
+      if ("pull" in props) return { pull: "kid", points: 3, move: "changed_mind", comment: "Wow" };
+      if ("flag" in props) return { flag: "none", note: "" };
+      return { summary: "s", strengths: [], growth: [], dinnerQuestion: "q" };
+    };
+    const before = await kidProgress(ctx.store.db, k.id, "UTC");
+    expect(before).toMatchObject({ xp: 0, level: 1, streak: 0 });
+    const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "opinion_defense", topic: { contentId: await topicId("topic") } });
+    await playToEnd(s.id);
+    const after = await kidProgress(ctx.store.db, k.id, "UTC");
+    // 6 kid turns x 3 points x 5 XP + 10 for finishing
+    expect(after.xp).toBe(100);
+    expect(after.level).toBe(2);
+    expect(after.streak).toBe(1);
+    const earned = after.badges.filter((b) => b.earned).map((b) => b.id);
+    expect(earned).toEqual(expect.arrayContaining(["first", "open", "rope"]));
+  });
+});

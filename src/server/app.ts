@@ -9,10 +9,11 @@ import { clearCookies, hasFamily, hasParent, RateLimiter, safeEqual, setFamily, 
 import { configProblems, type Config } from "./config.js";
 import { Engine, EngineError, levelOf, topicTitle, type Sink, type TurnEvent } from "./coach/engine.js";
 import { MODES, MODE_IDS, isModeId } from "./coach/modes.js";
-import { PERSONAS, PERSONA_IDS, isPersonaId, personaAllowed } from "./coach/personas.js";
+import { PERSONAS, PERSONA_IDS, isPersonaId, personaAllowed, personaOverrides } from "./coach/personas.js";
 import { checkContent } from "./coach/safety.js";
 import type { LlmProvider } from "./providers/llm.js";
 import type { SttProvider, TtsProvider } from "./providers/speech.js";
+import { kidProgress } from "./progress.js";
 import type { Store } from "./store.js";
 
 export interface AppDeps {
@@ -27,13 +28,19 @@ export interface AppDeps {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-const kidSchema = z.object({
-  name: z.string().trim().min(1).max(30),
-  level: z.enum(["younger", "older"]),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#4f7cff"),
-  dailyMinutesCap: z.number().int().min(5).max(240).default(30),
-  unlockedPersonas: z.array(z.enum(PERSONA_IDS as [string, ...string[]])).default([]),
-});
+const kidSchema = z
+  .object({
+    name: z.string().trim().min(1).max(30),
+    level: z.enum(["younger", "older"]),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#4f7cff"),
+    dailyMinutesCap: z.number().int().min(5).max(240).default(30),
+    /** Which personas this kid may use, e.g. { devils_advocate: false }. Missing = level default. */
+    allowedPersonas: z.record(z.string(), z.boolean()).default({}),
+  })
+  .transform(({ allowedPersonas, ...k }) => {
+    const { unlocked, locked } = personaOverrides(k.level, allowedPersonas);
+    return { ...k, unlockedPersonas: unlocked as string[], lockedPersonas: locked as string[] };
+  });
 
 const newSessionSchema = z.object({
   kidIds: z.array(z.number().int().positive()).min(1).max(2),
@@ -163,8 +170,9 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
           name: k.name,
           level: k.level,
           color: k.color,
+          progress: await kidProgress(store.db, k.id, store.timeZone),
           minutesLeft: Math.max(0, Math.floor(k.dailyMinutesCap - (await store.minutesUsedToday(k.id, cfg.sessionMinutes)))),
-          personas: PERSONA_IDS.filter((p) => personaAllowed(p, k.level, k.unlockedPersonas)),
+          personas: PERSONA_IDS.filter((p) => personaAllowed(p, k.level, k.unlockedPersonas, k.lockedPersonas)),
         })),
       );
     });
@@ -177,6 +185,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
       const rows = await store.listContent({ type: q.type, level, approved: true });
       return rows.map((c) => ({ id: c.id, category: c.category, level: c.level, ...c.body, notes: undefined }));
     });
+
+    r.get("/api/kids/:id/progress", async (req) => kidProgress(store.db, idParam(req), store.timeZone));
 
     r.post("/api/suggestions", async (req, reply) => {
       const body = suggestionSchema.parse(req.body);
@@ -274,7 +284,12 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
     r.register(async (p) => {
       p.addHook("preHandler", requireParent);
 
-      p.get("/api/parent/kids", async () => store.listKids());
+      p.get("/api/parent/kids", async () =>
+        (await store.listKids()).map((k) => ({
+          ...k,
+          allowedPersonas: Object.fromEntries(PERSONA_IDS.map((id) => [id, personaAllowed(id, k.level, k.unlockedPersonas, k.lockedPersonas)])),
+        })),
+      );
       p.post("/api/parent/kids", async (req) => store.createKid(kidSchema.parse(req.body)));
       p.put("/api/parent/kids/:id", async (req) => {
         const kid = await store.updateKid(idParam(req), kidSchema.parse(req.body));
@@ -357,7 +372,7 @@ function publicSession(s: {
   persona: string;
   mode: string;
   topic: Parameters<typeof topicTitle>[0];
-  state: { sides?: { kidId: number; side: string }[] };
+  state: { sides?: { kidId: number; side: string }[]; rope?: number };
   startedAt: Date;
   endedAt: Date | null;
 }) {
@@ -375,6 +390,7 @@ function publicSession(s: {
     topic,
     title: topicTitle(s.topic),
     sides: s.state.sides ?? null,
+    rope: s.state.rope ?? 0,
     startedAt: s.startedAt,
     endedAt: s.endedAt,
   };

@@ -7,6 +7,7 @@ import { MODES, type DinnerScore, type KidRef, type ModeId, type SessionTopic, t
 import { PERSONAS, personaAllowed, type Level, type PersonaId } from "./personas.js";
 import { buildMessages, buildStepInstruction, buildSystemPrompt } from "./prompt.js";
 import { checkContent, checkSafety, PAUSE_FLAGS, PAUSE_MESSAGE, type SafetyResult } from "./safety.js";
+import { applyCall, judgeTurn, MOVE_LABELS, type RefereeMove } from "./referee.js";
 import { SentenceSplitter } from "./sentences.js";
 
 export type TurnEvent =
@@ -14,7 +15,8 @@ export type TurnEvent =
   | { type: "delta"; text: string }
   | { type: "audio"; seq: number; data: string }
   | { type: "paused"; text: string }
-  | { type: "done"; ended: boolean; stage: StageInfo; nextSpeakerId: number | null; text: string }
+  | { type: "referee"; pull: string; points: number; move: RefereeMove; label: string; comment: string; rope: number; delta: number }
+  | { type: "done"; ended: boolean; stage: StageInfo; nextSpeakerId: number | null; text: string; rope: number }
   | { type: "error"; message: string };
 
 export interface StageInfo {
@@ -54,6 +56,7 @@ export interface NewSession {
 }
 
 const SAFETY_TIMEOUT_MS = 6000;
+const REFEREE_TIMEOUT_MS = 9000;
 
 export function levelOf(kids: Pick<Kid, "level">[]): Level {
   return kids.some((k) => k.level === "younger") ? "younger" : "older";
@@ -110,7 +113,7 @@ export class Engine {
     if (kids.length !== kidIds.length) throw new EngineError(404, "Kid profile not found.");
     const level = levelOf(kids);
     for (const kid of kids) {
-      if (!personaAllowed(input.persona, kid.level, kid.unlockedPersonas)) {
+      if (!personaAllowed(input.persona, kid.level, kid.unlockedPersonas, kid.lockedPersonas)) {
         throw new EngineError(403, `${PERSONAS[input.persona].name} is locked for ${kid.name}. A parent can unlock it.`);
       }
       const used = await store.minutesUsedToday(kid.id, cfg.sessionMinutes);
@@ -182,6 +185,8 @@ export class Engine {
 
       sink({ type: "kid", text, speakerKidId });
       const mode = MODES[session.mode];
+      const previous = await store.listTurns(sessionId);
+      const coachLine = [...previous].reverse().find((t) => t.role === "coach")?.text ?? "";
       const stageBefore = mode.stages[state.stageIndex];
       const kidTurn = await store.addTurn({
         sessionId,
@@ -217,6 +222,20 @@ export class Engine {
       await store.updateSessionState(sessionId, state);
       const updated: SessionRow = { ...session, state };
 
+      // The independent referee judges this exchange in parallel with the coach's reply.
+      const speaker = kids.find((k) => k.id === speakerKidId)!;
+      const sidesRefs = (state.sides ?? [])
+        .map((sd) => ({ kid: kids.find((k) => k.id === sd.kidId)!, side: sd.side }))
+        .filter((sd) => sd.kid)
+        .map((sd) => ({ kid: toRef(sd.kid), side: sd.side }));
+      const refereeCall = Promise.race([
+        judgeTurn(llm, { mode: session.mode, topic: session.topic, kids: kids.map(toRef), speaker: toRef(speaker), coachLine, kidText: text, sides: sidesRefs }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), REFEREE_TIMEOUT_MS)),
+      ]).catch((err) => {
+        log.warn({ err: String(err) }, "referee failed");
+        return null;
+      });
+
       const gate = new Gate(sink);
       const abort = new AbortController();
       let paused = false;
@@ -239,8 +258,24 @@ export class Engine {
         if (!paused) await this.scoreDebate(updated, kids);
       }
 
+      let refereeDone: Promise<void> | null = null;
+      const emitReferee = () => {
+        refereeDone ??= (async () => {
+          const call = await refereeCall;
+          if (!call || abort.signal.aborted) return;
+          const positive = session.mode === "dinner_table" ? call.pull === String(state.sides?.[0]?.kidId) : call.pull === "kid";
+          const { rope, delta } = applyCall(state.rope ?? 0, positive, call.points);
+          state.rope = rope;
+          await store.setRope(sessionId, rope);
+          await store.updateTurnReferee(kidTurn.id, { ...call, rope, delta });
+          gate.emit({ type: "referee", ...call, label: MOVE_LABELS[call.move], rope, delta });
+        })().catch((err) => log.warn({ err: String(err) }, "referee update failed"));
+        return refereeDone;
+      };
+      void refereeCall.then(() => emitReferee());
+
       try {
-        await this.coachTurn(updated, sink, t0, gate, abort.signal);
+        await this.coachTurn(updated, sink, t0, gate, abort.signal, emitReferee);
       } catch (err) {
         if (!abort.signal.aborted) throw err;
       }
@@ -258,7 +293,7 @@ export class Engine {
       const turns = await this.deps.store.listTurns(sessionId);
       if (!turns.some((t) => t.role === "kid")) {
         await this.endAndSummarize(sessionId);
-        sink({ type: "done", ended: true, stage: this.stageInfo(session.mode, mode.stages.length - 1), nextSpeakerId: null, text: "" });
+        sink({ type: "done", ended: true, stage: this.stageInfo(session.mode, mode.stages.length - 1), nextSpeakerId: null, text: "", rope: session.state.rope ?? 0 });
         return;
       }
       const state: SessionState = { ...session.state, stageIndex: mode.stages.length - 1, turnInStage: 0 };
@@ -283,10 +318,17 @@ export class Engine {
     await store.addTurn({ sessionId, role: "coach", text: PAUSE_MESSAGE, stage: "paused" });
     await this.endAndSummarize(sessionId);
     const session = await store.getSession(sessionId);
-    sink({ type: "done", ended: true, stage: this.stageInfo(session!.mode, session!.state.stageIndex), nextSpeakerId: null, text: PAUSE_MESSAGE });
+    sink({ type: "done", ended: true, stage: this.stageInfo(session!.mode, session!.state.stageIndex), nextSpeakerId: null, text: PAUSE_MESSAGE, rope: session!.state.rope ?? 0 });
   }
 
-  private async coachTurn(session: SessionRow, sink: Sink, t0: number, gate: Gate, signal?: AbortSignal): Promise<void> {
+  private async coachTurn(
+    session: SessionRow,
+    sink: Sink,
+    t0: number,
+    gate: Gate,
+    signal?: AbortSignal,
+    beforeDone?: () => Promise<void>,
+  ): Promise<void> {
     const { store, llm, tts, log } = this.deps;
     const kids = await store.getKids(session.kidIds);
     const level = levelOf(kids);
@@ -343,6 +385,7 @@ export class Engine {
       ttsFirstAudioMs: firstAudioAt ? firstAudioAt - t0 : null,
     });
 
+    if (beforeDone) await beforeDone();
     const ended = stage.turns(level) === 0;
     if (ended) await this.endAndSummarize(session.id);
     const next = ended ? null : this.nextSpeaker(session, kids, session.state);
@@ -352,6 +395,7 @@ export class Engine {
       stage: this.stageInfo(session.mode, session.state.stageIndex),
       nextSpeakerId: next?.id ?? null,
       text: result.text,
+      rope: session.state.rope ?? 0,
     });
   }
 

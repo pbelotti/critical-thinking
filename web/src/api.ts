@@ -30,7 +30,8 @@ export type TurnEvent =
   | { type: "delta"; text: string }
   | { type: "audio"; seq: number; data: string }
   | { type: "paused"; text: string }
-  | { type: "done"; ended: boolean; stage: { id: string; label: string; index: number; count: number }; nextSpeakerId: number | null; text: string }
+  | { type: "referee"; pull: string; points: number; move: string; label: string; comment: string; rope: number; delta: number }
+  | { type: "done"; ended: boolean; stage: { id: string; label: string; index: number; count: number }; nextSpeakerId: number | null; text: string; rope: number }
   | { type: "error"; message: string };
 
 /** POSTs and reads a newline-delimited JSON event stream. */

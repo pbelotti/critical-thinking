@@ -12,6 +12,7 @@ export interface Kid {
   color: string;
   dailyMinutesCap: number;
   unlockedPersonas: string[];
+  lockedPersonas: string[];
 }
 
 export interface SessionState {
@@ -22,6 +23,8 @@ export interface SessionState {
   kidTurnCounts?: Record<string, number>;
   lastSpeakerId?: number;
   timeUp?: boolean;
+  /** Tug-of-war rope, -100..100. */
+  rope?: number;
 }
 
 export interface SessionSummary {
@@ -56,6 +59,7 @@ export interface TurnRow {
   llmFirstTokenMs: number | null;
   ttsFirstAudioMs: number | null;
   safety: { flag: string; note: string } | null;
+  referee: { pull: string; points: number; move: string; comment: string; rope: number; delta: number } | null;
   createdAt: Date;
 }
 
@@ -79,6 +83,7 @@ const kidFrom = (r: any): Kid => ({
   color: r.color,
   dailyMinutesCap: r.daily_minutes_cap,
   unlockedPersonas: r.unlocked_personas ?? [],
+  lockedPersonas: r.locked_personas ?? [],
 });
 
 const sessionFrom = (r: any): SessionRow => ({
@@ -106,6 +111,7 @@ const turnFrom = (r: any): TurnRow => ({
   llmFirstTokenMs: r.llm_first_token_ms,
   ttsFirstAudioMs: r.tts_first_audio_ms,
   safety: r.safety_json,
+  referee: r.referee_json ?? null,
   createdAt: r.created_at,
 });
 
@@ -123,7 +129,7 @@ const contentFrom = (r: any): ContentRow => ({
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 export class Store {
-  constructor(private db: Db, private timeZone = "America/Los_Angeles") {}
+  constructor(public readonly db: Db, public readonly timeZone = "America/Los_Angeles") {}
 
   // ---- kids ----
   async listKids(): Promise<Kid[]> {
@@ -137,18 +143,18 @@ export class Store {
     return ids.map((id) => byId.get(id)).filter((k): k is Kid => !!k);
   }
 
-  async createKid(k: Omit<Kid, "id">): Promise<Kid> {
+  async createKid(k: Omit<Kid, "id" | "lockedPersonas"> & { lockedPersonas?: string[] }): Promise<Kid> {
     const { rows } = await this.db.query(
-      "INSERT INTO kids (name, level, color, daily_minutes_cap, unlocked_personas) VALUES ($1,$2,$3,$4,$5) RETURNING *",
-      [k.name, k.level, k.color, k.dailyMinutesCap, k.unlockedPersonas],
+      "INSERT INTO kids (name, level, color, daily_minutes_cap, unlocked_personas, locked_personas) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
+      [k.name, k.level, k.color, k.dailyMinutesCap, k.unlockedPersonas, k.lockedPersonas ?? []],
     );
     return kidFrom(rows[0]);
   }
 
-  async updateKid(id: number, k: Omit<Kid, "id">): Promise<Kid | null> {
+  async updateKid(id: number, k: Omit<Kid, "id" | "lockedPersonas"> & { lockedPersonas?: string[] }): Promise<Kid | null> {
     const { rows } = await this.db.query(
-      "UPDATE kids SET name=$2, level=$3, color=$4, daily_minutes_cap=$5, unlocked_personas=$6 WHERE id=$1 RETURNING *",
-      [id, k.name, k.level, k.color, k.dailyMinutesCap, k.unlockedPersonas],
+      "UPDATE kids SET name=$2, level=$3, color=$4, daily_minutes_cap=$5, unlocked_personas=$6, locked_personas=$7 WHERE id=$1 RETURNING *",
+      [id, k.name, k.level, k.color, k.dailyMinutesCap, k.unlockedPersonas, k.lockedPersonas ?? []],
     );
     return rows[0] ? kidFrom(rows[0]) : null;
   }
@@ -256,6 +262,14 @@ export class Store {
 
   async updateTurnSafety(turnId: number, safety: { flag: string; note: string }): Promise<void> {
     await this.db.query("UPDATE turns SET safety_json=$2 WHERE id=$1", [turnId, JSON.stringify(safety)]);
+  }
+
+  async updateTurnReferee(turnId: number, referee: unknown): Promise<void> {
+    await this.db.query("UPDATE turns SET referee_json=$2 WHERE id=$1", [turnId, JSON.stringify(referee)]);
+  }
+
+  async setRope(sessionId: number, rope: number): Promise<void> {
+    await this.db.query("UPDATE sessions SET state_json = jsonb_set(state_json, '{rope}', to_jsonb($2::int)) WHERE id=$1", [sessionId, rope]);
   }
 
   async listTurns(sessionId: number): Promise<TurnRow[]> {

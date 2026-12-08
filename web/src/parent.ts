@@ -7,7 +7,7 @@ interface Kid {
   level: "younger" | "older";
   color: string;
   dailyMinutesCap: number;
-  unlockedPersonas: string[];
+  allowedPersonas: Record<string, boolean>;
 }
 interface Summary {
   summary: string;
@@ -46,6 +46,7 @@ interface Turn {
   llmFirstTokenMs: number | null;
   ttsFirstAudioMs: number | null;
   safety: { flag: string; note: string } | null;
+  referee: { pull: string; points: number; move: string; comment: string; rope: number; delta: number } | null;
 }
 interface ContentItem {
   id: number;
@@ -170,10 +171,17 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
             h("span", { class: "speaker" }, t.role === "coach" ? PERSONA_NAMES[s.persona] : kidName(t.speakerKidId)),
             h("span", { class: "text" }, t.text),
             t.safety && t.safety.flag !== "none" ? h("span", { class: "flag" }, `⚠️ ${t.safety.flag.replace("_", " ")}: ${t.safety.note}`) : null,
+            t.referee ? h("span", { class: "muted small" }, `🏳️ Referee: +${t.referee.points} to ${refereeTarget(t.referee.pull)} (${t.referee.move.replace(/_/g, " ")}) · rope ${t.referee.rope > 0 ? "+" : ""}${t.referee.rope}`) : null,
           ),
         ),
       ),
     );
+  }
+
+  function refereeTarget(pull: string) {
+    if (pull === "kid") return "kid";
+    if (pull === "coach") return "coach";
+    return kidName(Number(pull));
   }
 
   // ----- kids -----
@@ -197,7 +205,14 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
     const cap = h("input", { type: "number", min: "5", max: "240", value: String(k?.dailyMinutesCap ?? 30) }) as HTMLInputElement;
     const defaultColor = k?.color ?? COLORS[kids.length % COLORS.length];
     const color = h("select", {}, ...COLORS.map((c) => h("option", { value: c, ...(defaultColor === c ? { selected: true } : {}), style: `color:${c}` }, `● ${c}`))) as HTMLSelectElement;
-    const unlockDevil = h("input", { type: "checkbox", ...(k?.unlockedPersonas.includes("devils_advocate") ? { checked: true } : {}) }) as HTMLInputElement;
+    // New kids follow the level's default (older: allowed, younger: not) until the parent touches the box.
+    const allowDevil = h("input", { type: "checkbox", ...((k ? k.allowedPersonas.devils_advocate : false) ? { checked: true } : {}) }) as HTMLInputElement;
+    let devilTouched = !!k;
+    allowDevil.addEventListener("change", () => (devilTouched = true));
+    level.addEventListener("change", () => {
+      if (!devilTouched) allowDevil.checked = level.value === "older";
+    });
+    if (!k) allowDevil.checked = level.value === "older";
     const save = async (e: Event) => {
       e.preventDefault();
       const payload = {
@@ -205,7 +220,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
         level: level.value,
         color: color.value,
         dailyMinutesCap: Number(cap.value),
-        unlockedPersonas: unlockDevil.checked ? ["devils_advocate"] : [],
+        allowedPersonas: { devils_advocate: allowDevil.checked },
       };
       try {
         if (k) await send("PUT", `/api/parent/kids/${k.id}`, payload);
@@ -228,7 +243,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
       h("label", {}, "Level", level),
       h("label", {}, "Daily minutes", cap),
       h("label", {}, "Color", color),
-      h("label", { class: "check" }, unlockDevil, "Unlock The Devil's Advocate (on by default for older kids)"),
+      h("label", { class: "check" }, allowDevil, "Allow The Devil's Advocate (argues the opposite side; on by default for older kids)"),
       h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, k ? "Save" : "Add kid"), k ? h("button", { class: "btn ghost", type: "button", onclick: remove }, "Delete") : null),
     );
     form.addEventListener("submit", save);

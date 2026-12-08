@@ -48,18 +48,20 @@ function check(cond, msg) {
 const browser = await chromium.launch();
 try {
   await waitForServer();
-  const context = await browser.newContext({ ...devices["iPad (gen 7)"] });
+  const context = await browser.newContext({ ...devices["iPhone 13"] });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("dialog", (d) => d.accept());
 
   await page.goto(BASE);
+  await page.screenshot({ path: `${SHOTS}/lock.png` });
   await page.getByPlaceholder("Family password").fill("family-pw");
-  await page.getByRole("button", { name: "Unlock" }).click();
-  await page.getByText("Who's thinking today?").waitFor();
+  await page.getByRole("button", { name: "Let's go!" }).click();
+  await page.getByText("Who's playing?").waitFor();
   check(true, "family password unlocks the app");
 
-  // Parent area: add two kids.
+  // Parent area: add two kids (Ana older, Leo younger).
   await page.getByRole("link", { name: "👤 Parent area" }).click();
   await page.getByPlaceholder("Parent PIN").fill("4321");
   await page.getByRole("button", { name: "Enter" }).click();
@@ -67,63 +69,100 @@ try {
   const addForm = page.locator("form.kid-form").last();
   await addForm.getByPlaceholder("First name").fill("Ana");
   await addForm.locator("select").first().selectOption("older");
+  check(await addForm.getByRole("checkbox").isChecked(), "Devil's Advocate box follows the older level by default");
   await addForm.getByRole("button", { name: "Add kid" }).click();
   await page.locator("form.kid-form").nth(1).waitFor();
   const addForm2 = page.locator("form.kid-form").last();
   await addForm2.getByPlaceholder("First name").fill("Leo");
   await addForm2.locator("select").nth(1).selectOption({ index: 1 });
+  check(!(await addForm2.getByRole("checkbox").isChecked()), "Devil's Advocate box is off for a younger kid");
   await addForm2.getByRole("button", { name: "Add kid" }).click();
   await page.locator("form.kid-form").nth(2).waitFor();
   check((await page.locator("form.kid-form").count()) === 3, "parent can add two kid profiles");
+  // Block the Devil's Advocate for Ana (an older kid) and check it sticks.
+  const anaForm = page.locator("form.kid-form").first();
+  await anaForm.getByRole("checkbox").uncheck();
+  await anaForm.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(400);
+  check(!(await page.locator("form.kid-form").first().getByRole("checkbox").isChecked()), "parent block on the Devil's Advocate is saved");
   await page.getByRole("button", { name: "Exit" }).click();
 
-  // Kid flow: Ana -> Opinion defense -> Skeptic -> first card.
-  await page.getByText("Ana", { exact: true }).click();
-  await page.getByText("Opinion defense").click();
+  // Kid flow: Ana -> hub -> Opinion defense -> Skeptic -> first card.
+  await page.locator(".player-tile", { hasText: "Ana" }).waitFor();
+  await page.screenshot({ path: `${SHOTS}/home.png` });
+  await page.locator(".player-tile", { hasText: "Ana" }).click();
+  await page.getByText("Pick a game").waitFor();
+  check((await page.locator(".badge-chip").count()) === 12, "hub shows level, XP and the badge shelf");
+  await page.screenshot({ path: `${SHOTS}/hub.png`, fullPage: true });
+  await page.locator(".game-card", { hasText: "Opinion defense" }).click();
+  await page.locator(".persona-card").first().waitFor();
+  check(await page.locator(".persona-card", { hasText: "The Devil's Advocate" }).evaluate((el) => el.classList.contains("locked")), "blocked Devil's Advocate shows as locked to the kid");
   await page.screenshot({ path: `${SHOTS}/personas.png` });
-  await page.getByText("The Skeptic").click();
-  await page.locator("button.choice.topic").first().click();
+  await page.locator(".persona-card", { hasText: "The Skeptic" }).click();
+  await page.locator(".topic-card").first().waitFor();
+  await page.screenshot({ path: `${SHOTS}/topics.png` });
+  await page.locator(".topic-card").first().click();
   await page.locator(".bubble.coach").first().waitFor();
-  await page.waitForFunction(() => document.querySelector(".stage")?.textContent !== "Starting…");
+  await page.waitForFunction(() => document.querySelector(".stage-label")?.textContent !== "Warming up…");
   check(true, "session starts and the coach speaks first");
-  check(await page.locator("button.talk").isVisible(), "tap-to-talk button is shown");
+  check(await page.locator("button.mic").isVisible(), "big mic button is shown");
+  check(await page.locator(".tug").isVisible(), "tug-of-war bar is shown");
 
-  await page.getByPlaceholder("Or type your answer…").fill("Dogs, because they are loyal.");
+  await page.getByRole("button", { name: "Type instead" }).click();
+  await page.getByPlaceholder("Type your answer…").fill("Dogs, because they are loyal.");
   await page.getByRole("button", { name: "Send" }).click();
   await page.locator(".bubble.kid").first().waitFor();
   await page.waitForFunction(() => document.querySelectorAll(".bubble.coach").length >= 2);
   check(true, "typed answer gets a reply");
+  const knot = await page.locator(".tug-knot").evaluate((el) => el.style.left);
+  check(knot === "42%", `referee pulled the rope toward the kid (knot at ${knot})`);
   await page.screenshot({ path: `${SHOTS}/session.png` });
 
-  await page.getByRole("button", { name: "Finish & recap" }).click();
-  await page.getByRole("button", { name: "All done!" }).waitFor();
+  await page.getByRole("button", { name: "Finish and recap" }).click();
+  await page.getByRole("button", { name: "🏆 See your results" }).waitFor();
   check(true, "finish gives a recap and ends the session");
-  await page.getByRole("button", { name: "All done!" }).click();
-  await page.getByRole("button", { name: "Back to start" }).click();
+  await page.getByRole("button", { name: "🏆 See your results" }).click();
+  await page.locator(".xp-gain").first().waitFor();
+  const gain = await page.locator(".xp-gain").first().textContent();
+  check(gain === "+20 XP", `recap shows XP earned (${gain})`);
+  check((await page.locator(".new-badge").count()) >= 1, "recap shows a newly earned badge");
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${SHOTS}/recap.png`, fullPage: true });
+  await page.getByRole("button", { name: "Play again" }).click();
+  await page.getByText("Pick a game").waitFor();
+  check(true, "play again returns to the hub");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
 
   // Dinner-table: two kids.
-  await page.getByText("Dinner-table debate").click();
-  await page.locator(".kid-card").nth(0).click();
-  await page.locator(".kid-card").nth(1).click();
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByText("The Skeptic").click();
-  await page.locator("button.choice.topic").first().click();
-  await page.locator(".sides .side").first().waitFor();
-  check((await page.locator("button.talk").count()) === 2, "dinner-table shows a talk button per kid");
-  await page.waitForFunction(() => document.querySelector("button.talk.next") !== null);
-  check(true, "the next speaker's button is highlighted");
+  await page.locator(".versus-tile").click();
+  await page.locator(".player-tile").nth(0).click();
+  await page.locator(".player-tile").nth(1).click();
+  await page.getByRole("button", { name: "Next →" }).click();
+  await page.locator(".persona-card", { hasText: "The Skeptic" }).click();
+  await page.locator(".topic-card").first().click();
+  await page.locator(".side-tag").first().waitFor();
+  check((await page.locator("button.mic").count()) === 2, "dinner-table shows a mic per kid");
+  await page.waitForFunction(() => document.querySelector("button.mic.next") !== null);
+  check(true, "the next speaker's mic is highlighted");
   await page.screenshot({ path: `${SHOTS}/dinner.png` });
 
   // Parent sees the sessions.
-  await page.getByRole("button", { name: "✕" }).click();
-  page.once("dialog", (d) => d.accept());
-  await page.goto(`${BASE}/#/parent`);
+  await page.getByRole("button", { name: "Leave", exact: true }).click();
+  await page.getByText("Who's playing?").waitFor();
+  await page.getByRole("link", { name: "👤 Parent area" }).click();
+  const pin = page.getByPlaceholder("Parent PIN");
+  await Promise.race([pin.waitFor(), page.locator(".session-item").first().waitFor()]);
+  if (await pin.isVisible()) {
+    await pin.fill("4321");
+    await page.getByRole("button", { name: "Enter" }).click();
+  }
   await page.locator(".session-item").first().waitFor();
   check((await page.locator(".session-item").count()) >= 2, "parent sees session history");
   await page.locator(".session-item").last().click();
   await page.locator(".transcript.parent .bubble").first().waitFor();
   check(true, "parent can open a transcript");
-  await page.screenshot({ path: `${SHOTS}/parent.png` });
+  check((await page.getByText("Referee: +2 to kid").count()) >= 1, "parent transcript shows referee calls");
+  await page.screenshot({ path: `${SHOTS}/parent.png`, fullPage: true });
 
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join("; ")}` : ""}`);
   console.log("Browser test passed.");

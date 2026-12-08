@@ -13,7 +13,7 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 | 🤔 The Skeptic | Friendly doubter: "How do you know?" |
 | 🔍 The Detective | Evidence hunter: "Fact or opinion?" |
 | 🕰️ The Time Traveler | Just arrived from 1825; kids must explain from scratch |
-| 😈 The Devil's Advocate | Always argues the other side (older kids by default; parents can unlock) |
+| 😈 The Devil's Advocate | Always argues the other side (on by default for older kids; parents can allow or block it for each kid) |
 
 **Activities:**
 
@@ -35,6 +35,11 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 - Kids pick from approved topics only.
 - Sessions cap at 10 minutes, each kid has a daily-minutes cap, and the server rate-limits each device.
 - Only text is stored, never audio.
+
+**Game layer:**
+- **Referee tug-of-war:** an independent referee (a separate small model call, not the coach) judges each exchange and pulls the rope toward the kid for good thinking moves (a reason, evidence, a fair version of the other side, changing their mind for a good reason, spotting a trick) or toward the coach when the kid dodges. In dinner-table mode the rope is kid against kid. It only shows progress and has no effect on the conversation. Parents see every call in the transcript.
+- **XP, levels, streaks and 12 badges** per kid, worked out from session history. The recap shows stars, XP earned, level-ups and new badges, with confetti.
+- A mobile-first design with a big mic button, an animated coach, sound effects (mute toggle) and support for reduced motion.
 
 ## How a turn works
 

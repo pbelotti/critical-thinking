@@ -3,6 +3,7 @@ import { ApiError, get, send, stream, type TurnEvent } from "./api";
 import { Player, Recorder } from "./audio";
 import { renderParent } from "./parent";
 import { h, render, toast } from "./dom";
+import { buzz, confetti, isMuted, setMuted, sfx } from "./fx";
 
 // ---------- types ----------
 interface Me {
@@ -25,6 +26,23 @@ interface Mode {
   kidCount: 1 | 2;
   defaultPersona: string;
 }
+interface Badge {
+  id: string;
+  name: string;
+  emoji: string;
+  description: string;
+  earned: boolean;
+}
+interface Progress {
+  xp: number;
+  level: number;
+  levelName: string;
+  xpIntoLevel: number;
+  xpForLevel: number;
+  streak: number;
+  sessions: number;
+  badges: Badge[];
+}
 interface Kid {
   id: number;
   name: string;
@@ -32,6 +50,7 @@ interface Kid {
   color: string;
   minutesLeft: number;
   personas: string[];
+  progress: Progress;
 }
 interface Card {
   id: number;
@@ -49,7 +68,25 @@ interface Session {
   title: string;
   topic: { kind: string; text?: string; source?: string; title?: string; sides?: [string, string] };
   sides: { kidId: number; side: string }[] | null;
+  rope: number;
 }
+
+// ---------- look & feel ----------
+const PERSONA_THEME: Record<string, { color: string; soft: string; role: string }> = {
+  skeptic: { color: "#7c5cff", soft: "#efeaff", role: "Friendly doubter" },
+  detective: { color: "#0891b2", soft: "#e0f7fb", role: "Evidence hunter" },
+  time_traveler: { color: "#d97706", soft: "#fff3dc", role: "Visitor from 1825" },
+  devils_advocate: { color: "#e11d48", soft: "#ffe4ea", role: "Argues the other side" },
+};
+const MODE_THEME: Record<string, { color: string; tag: string }> = {
+  opinion_defense: { color: "#7c5cff", tag: "Defend it" },
+  switch_sides: { color: "#16a34a", tag: "Flip it" },
+  explain_back: { color: "#d97706", tag: "Teach it" },
+  spot_trick: { color: "#db2777", tag: "Catch it" },
+  headline_check: { color: "#0891b2", tag: "Check it" },
+  dinner_table: { color: "#ea580c", tag: "2 players" },
+};
+const theme = (id: string) => PERSONA_THEME[id] ?? { color: "#7c5cff", soft: "#efeaff", role: "" };
 
 const app = document.getElementById("app")!;
 const player = new Player();
@@ -72,12 +109,14 @@ async function loadFamily() {
 }
 
 function route() {
+  document.body.dataset.area = location.hash.startsWith("#/parent") ? "parent" : "kids";
   if (location.hash.startsWith("#/parent")) return renderParent(app, { onExit: () => goHome() });
   showHome();
 }
 
 function goHome() {
   history.replaceState(null, "", "#/");
+  document.body.dataset.area = "kids";
   loadFamily().then(showHome).catch(handleError);
 }
 
@@ -93,17 +132,57 @@ function handleError(err: unknown) {
   toast(err instanceof Error ? err.message : "Something went wrong.");
 }
 
+// ---------- shared bits ----------
+function avatar(kid: Pick<Kid, "name" | "color">, size: "s" | "m" | "l" = "m") {
+  return h("span", { class: `avatar ${size}`, style: `--kid:${kid.color}`, "aria-hidden": "true" }, kid.name.slice(0, 1).toUpperCase());
+}
+
+function muteButton() {
+  const b = h("button", { class: "icon-btn", "aria-label": "Sound on or off" }, isMuted() ? "🔇" : "🔊") as HTMLButtonElement;
+  b.addEventListener("click", () => {
+    setMuted(!isMuted());
+    b.textContent = isMuted() ? "🔇" : "🔊";
+    sfx.tap();
+  });
+  return b;
+}
+
+function topBar(onBack: (() => void) | null, title = "") {
+  return h(
+    "header",
+    { class: "topbar" },
+    onBack
+      ? h("button", { class: "icon-btn", "aria-label": "Back", onclick: () => (sfx.tap(), onBack()) }, "←")
+      : h("span", { class: "brand" }, "🧠"),
+    h("span", { class: "topbar-title" }, title),
+    muteButton(),
+  );
+}
+
+function xpBar(p: Progress, color = "var(--brand)") {
+  const pct = Math.round((p.xpIntoLevel / p.xpForLevel) * 100);
+  return h(
+    "div",
+    { class: "xp", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(p.xpForLevel), "aria-valuenow": String(p.xpIntoLevel), "aria-label": "Points toward next level" },
+    h("div", { class: "xp-fill", style: `width:${pct}%;background:${color}` }),
+  );
+}
+
+function screen(cls: string, ...children: (Node | null | false)[]) {
+  return h("main", { class: `screen ${cls}` }, ...children);
+}
+
 // ---------- lock ----------
 function showLock() {
-  const input = h("input", { type: "password", placeholder: "Family password", autocomplete: "current-password", class: "big-input" }) as HTMLInputElement;
+  const input = h("input", { type: "password", placeholder: "Family password", autocomplete: "current-password", class: "big-input", "aria-label": "Family password" }) as HTMLInputElement;
   const form = h(
     "form",
-    { class: "card narrow" },
-    h("div", { class: "logo" }, "🤔"),
+    { class: "lock-card pop-in" },
+    h("div", { class: "lock-faces", "aria-hidden": "true" }, ...["🤔", "🔍", "🕰️", "😈"].map((e, i) => h("span", { style: `--i:${i}` }, e))),
     h("h1", {}, "Think It Through"),
-    h("p", { class: "muted" }, "A practice partner for sharp thinking."),
+    h("p", { class: "muted" }, "Sharpen your brain against four tricky coaches."),
     input,
-    h("button", { class: "btn primary big", type: "submit" }, "Unlock"),
+    h("button", { class: "btn primary big", type: "submit" }, "Let's go!"),
   );
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -113,94 +192,119 @@ function showLock() {
       await loadFamily();
       route();
     } catch (err) {
+      form.classList.remove("shake");
+      void form.offsetWidth;
+      form.classList.add("shake");
       toast(err instanceof Error ? err.message : "Couldn't unlock.");
     }
   });
-  render(app, h("main", { class: "screen center" }, form));
-  input.focus();
+  render(app, screen("center lock", form));
 }
 
-// ---------- home ----------
+// ---------- home: who's playing ----------
 function showHome() {
   player.stop();
-  const kidCards = kids.map((k) =>
+  const tiles = kids.map((k) =>
     h(
       "button",
-      { class: "kid-card", style: `--kid:${k.color}`, onclick: () => (k.minutesLeft > 0 ? showModes([k]) : toast(`${k.name} has used today's time. Come back tomorrow!`)) },
-      h("span", { class: "avatar" }, k.name.slice(0, 1).toUpperCase()),
-      h("span", { class: "kid-name" }, k.name),
-      h("span", { class: "muted small" }, k.minutesLeft > 0 ? `${k.minutesLeft} min left today` : "Done for today"),
+      {
+        class: `player-tile ${k.minutesLeft > 0 ? "" : "resting"}`,
+        style: `--kid:${k.color}`,
+        onclick: () => {
+          sfx.tap();
+          k.minutesLeft > 0 ? showHub(k) : toast(`${k.name} has used today's time. Come back tomorrow!`);
+        },
+      },
+      avatar(k, "l"),
+      h("span", { class: "player-name" }, k.name),
+      h("span", { class: "player-level" }, `Lv ${k.progress.level} · ${k.progress.levelName}`),
+      xpBar(k.progress, k.color),
+      h(
+        "span",
+        { class: "player-meta" },
+        k.progress.streak > 0 ? h("span", { class: "flame" }, `🔥 ${k.progress.streak}`) : null,
+        h("span", {}, k.minutesLeft > 0 ? `⏱ ${k.minutesLeft} min` : "😴 Resting"),
+      ),
     ),
   );
-  const dinner =
-    kids.length >= 2
-      ? h("button", { class: "btn wide dinner", onclick: () => showDinnerPick() }, "🍽️  Dinner-table debate (two kids)")
-      : null;
+  const dinnerMode = catalog.modes.find((m) => m.id === "dinner_table");
   render(
     app,
-    h(
-      "main",
-      { class: "screen" },
-      h("header", { class: "top" }, h("h1", {}, "Who's thinking today?")),
-      me.features.practiceRobot
-        ? h("p", { class: "notice" }, "Practice-robot mode: the AI key isn't set up yet, so replies are simple placeholders.")
+    screen(
+      "home",
+      topBar(null, "Think It Through"),
+      h("h1", { class: "hero-title" }, "Who's playing?"),
+      me.features.practiceRobot ? h("p", { class: "notice" }, "Practice-robot mode: the AI key isn't set up yet, so replies are simple placeholders.") : null,
+      kids.length ? h("div", { class: "player-grid" }, ...tiles) : h("p", { class: "panel" }, "No players yet. A parent can add them in the parent area."),
+      kids.length >= 2 && dinnerMode
+        ? h(
+            "button",
+            { class: "versus-tile", onclick: () => (sfx.tap(), showDinnerPick()) },
+            h("span", { class: "versus-emoji" }, "🍽️"),
+            h("span", { class: "versus-text" }, h("strong", {}, "Dinner-table debate"), h("span", {}, "Two players face off. Best reasoning wins the rope!")),
+            h("span", { class: "chev" }, "›"),
+          )
         : null,
-      kids.length
-        ? h("div", { class: "kid-grid" }, ...kidCards)
-        : h("p", { class: "card" }, "No kid profiles yet. A parent can add them in the parent area below."),
-      dinner,
       h("footer", { class: "foot" }, h("a", { href: "#/parent", class: "link" }, "👤 Parent area")),
     ),
   );
 }
 
-function showDinnerPick() {
-  const chosen = new Set<number>();
-  const go = h("button", { class: "btn primary big", disabled: true }, "Next") as HTMLButtonElement;
-  const cards = kids.map((k) => {
-    const b = h(
-      "button",
-      { class: "kid-card", style: `--kid:${k.color}` },
-      h("span", { class: "avatar" }, k.name.slice(0, 1).toUpperCase()),
-      h("span", { class: "kid-name" }, k.name),
-    );
-    b.addEventListener("click", () => {
-      if (k.minutesLeft <= 0) return toast(`${k.name} has used today's time.`);
-      if (chosen.has(k.id)) chosen.delete(k.id);
-      else if (chosen.size < 2) chosen.add(k.id);
-      b.classList.toggle("selected", chosen.has(k.id));
-      go.disabled = chosen.size !== 2;
-    });
-    return b;
-  });
-  go.addEventListener("click", () => {
-    const pair = kids.filter((k) => chosen.has(k.id));
-    const mode = catalog.modes.find((m) => m.id === "dinner_table")!;
-    showPersonas(pair, mode);
-  });
-  render(app, h("main", { class: "screen" }, backBar(showHome), h("h1", {}, "Pick two debaters"), h("div", { class: "kid-grid" }, ...cards), go));
-}
-
-// ---------- mode / persona / topic ----------
-function showModes(selected: Kid[]) {
+// ---------- kid hub ----------
+function showHub(kid: Kid) {
+  const p = kid.progress;
   const modes = catalog.modes.filter((m) => m.kidCount === 1);
+  const earned = p.badges.filter((b) => b.earned).length;
   render(
     app,
-    h(
-      "main",
-      { class: "screen" },
-      backBar(showHome),
-      h("h1", {}, `Hi ${selected[0].name}! What do you want to do?`),
+    screen(
+      "hub",
+      topBar(showHome),
+      h(
+        "section",
+        { class: "hub-head", style: `--kid:${kid.color}` },
+        avatar(kid, "l"),
+        h(
+          "div",
+          { class: "hub-info" },
+          h("h1", {}, `Hi ${kid.name}!`),
+          h("div", { class: "level-pill" }, `Level ${p.level} · ${p.levelName}`),
+          xpBar(p, kid.color),
+          h("div", { class: "muted small" }, `${p.xpForLevel - p.xpIntoLevel} XP to level ${p.level + 1}`),
+        ),
+        h(
+          "div",
+          { class: "hub-stats" },
+          h("div", { class: "stat" }, h("strong", {}, `🔥 ${p.streak}`), h("span", {}, "day streak")),
+          h("div", { class: "stat" }, h("strong", {}, `⏱ ${kid.minutesLeft}`), h("span", {}, "min left")),
+        ),
+      ),
+      h("h2", { class: "section-title" }, "Pick a game"),
       h(
         "div",
-        { class: "grid" },
-        ...modes.map((m) =>
+        { class: "game-grid" },
+        ...modes.map((m, i) => {
+          const t = MODE_THEME[m.id] ?? { color: "#7c5cff", tag: "" };
+          return h(
+            "button",
+            { class: "game-card", style: `--c:${t.color};--i:${i}`, onclick: () => (sfx.tap(), showPersonas([kid], m)) },
+            h("span", { class: "game-emoji", "aria-hidden": "true" }, m.emoji),
+            h("span", { class: "game-tag" }, t.tag),
+            h("strong", { class: "game-name" }, m.name),
+            h("span", { class: "game-desc" }, m.description),
+          );
+        }),
+      ),
+      h("h2", { class: "section-title" }, `Badges `, h("span", { class: "muted" }, `${earned}/${p.badges.length}`)),
+      h(
+        "div",
+        { class: "badge-shelf" },
+        ...p.badges.map((b) =>
           h(
             "button",
-            { class: "choice", onclick: () => showPersonas(selected, m) },
-            h("span", { class: "emoji" }, m.emoji),
-            h("strong", {}, m.name),
-            h("span", { class: "muted small" }, m.description),
+            { class: `badge-chip ${b.earned ? "earned" : ""}`, "aria-label": `${b.name}: ${b.description}${b.earned ? " (earned)" : ""}`, onclick: () => toast(`${b.emoji} ${b.name}: ${b.description}${b.earned ? " ✓" : ""}`) },
+            h("span", { class: "badge-emoji" }, b.earned ? b.emoji : "🔒"),
+            h("span", { class: "badge-name" }, b.name),
           ),
         ),
       ),
@@ -208,33 +312,63 @@ function showModes(selected: Kid[]) {
   );
 }
 
+function showDinnerPick() {
+  const chosen = new Set<number>();
+  const go = h("button", { class: "btn primary big sticky-cta", disabled: true }, "Pick two players") as HTMLButtonElement;
+  const tiles = kids.map((k) => {
+    const b = h("button", { class: "player-tile", style: `--kid:${k.color}` }, avatar(k, "l"), h("span", { class: "player-name" }, k.name), h("span", { class: "check" }, "✓"));
+    b.addEventListener("click", () => {
+      if (k.minutesLeft <= 0) return toast(`${k.name} has used today's time.`);
+      sfx.tap();
+      if (chosen.has(k.id)) chosen.delete(k.id);
+      else if (chosen.size < 2) chosen.add(k.id);
+      b.classList.toggle("selected", chosen.has(k.id));
+      go.disabled = chosen.size !== 2;
+      go.textContent = chosen.size === 2 ? "Next →" : "Pick two players";
+    });
+    return b;
+  });
+  go.addEventListener("click", () => {
+    const pair = kids.filter((k) => chosen.has(k.id));
+    showPersonas(pair, catalog.modes.find((m) => m.id === "dinner_table")!);
+  });
+  render(app, screen("", topBar(showHome, "Dinner-table debate"), h("h1", { class: "hero-title" }, "Who's debating?"), h("div", { class: "player-grid" }, ...tiles), go));
+}
+
+// ---------- persona / topic ----------
 function showPersonas(selected: Kid[], mode: Mode) {
   const allowed = new Set(catalog.personas.map((p) => p.id).filter((id) => selected.every((k) => k.personas.includes(id))));
-  const back = () => (mode.kidCount === 2 ? showDinnerPick() : showModes(selected));
+  const back = () => (mode.kidCount === 2 ? showDinnerPick() : showHub(selected[0]));
   const pick = (p: Persona) => {
-    if (!allowed.has(p.id)) return toast("That one is locked. Ask a parent to unlock it!");
+    if (!allowed.has(p.id)) {
+      buzz(30);
+      return toast("🔒 Locked. Ask a parent to unlock this coach!");
+    }
+    sfx.tap();
     showTopics(selected, mode, p);
   };
+  const ordered = [...catalog.personas].sort((a, b) => Number(b.id === mode.defaultPersona) - Number(a.id === mode.defaultPersona));
   render(
     app,
-    h(
-      "main",
-      { class: "screen" },
-      backBar(back),
-      h("h1", {}, mode.kidCount === 2 ? "Who should moderate?" : "Who do you want to talk to?"),
+    screen(
+      "",
+      topBar(back, `${mode.emoji} ${mode.name}`),
+      h("h1", { class: "hero-title" }, mode.kidCount === 2 ? "Pick your referee" : "Pick your opponent"),
       h(
         "div",
-        { class: "grid" },
-        ...catalog.personas.map((p) =>
-          h(
+        { class: "persona-grid" },
+        ...ordered.map((p, i) => {
+          const t = theme(p.id);
+          const ok = allowed.has(p.id);
+          return h(
             "button",
-            { class: `choice ${p.id === mode.defaultPersona ? "suggested" : ""} ${allowed.has(p.id) ? "" : "locked"}`, onclick: () => pick(p) },
-            h("span", { class: "emoji" }, allowed.has(p.id) ? p.emoji : "🔒"),
-            h("strong", {}, p.name),
-            h("span", { class: "muted small" }, p.tagline),
-            p.id === mode.defaultPersona ? h("span", { class: "badge" }, "Great for this") : null,
-          ),
-        ),
+            { class: `persona-card ${ok ? "" : "locked"}`, style: `--c:${t.color};--soft:${t.soft};--i:${i}`, onclick: () => pick(p) },
+            p.id === mode.defaultPersona ? h("span", { class: "sticker" }, "⭐ Best pick") : null,
+            h("span", { class: "persona-face", "aria-hidden": "true" }, p.emoji),
+            h("span", { class: "persona-text" }, h("strong", {}, p.name), h("span", { class: "persona-role" }, t.role), h("span", { class: "persona-tag" }, p.tagline)),
+            ok ? h("span", { class: "chev" }, "›") : h("span", { class: "lock" }, "🔒"),
+          );
+        }),
       ),
     ),
   );
@@ -243,23 +377,25 @@ function showPersonas(selected: Kid[], mode: Mode) {
 async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
   const back = () => showPersonas(selected, mode);
   const kidIds = selected.map((k) => k.id);
+  const t = theme(persona.id);
   if (mode.topicKind === "none") return startSession(selected, mode, persona, {});
   if (mode.topicKind === "subject") {
-    const input = h("input", { class: "big-input", maxlength: "120", placeholder: "e.g. photosynthesis, fractions, the water cycle" }) as HTMLInputElement;
+    const input = h("input", { class: "big-input", maxlength: "120", placeholder: "e.g. volcanoes, fractions, the water cycle", "aria-label": "What you learned" }) as HTMLInputElement;
+    const ideas = ["Volcanoes", "Photosynthesis", "Fractions", "The water cycle", "Gravity", "Ancient Egypt"];
     const form = h(
       "form",
-      { class: "card" },
-      h("label", { class: "label" }, "What did you learn about recently?"),
+      { class: "panel" },
+      h("label", { class: "label" }, `${persona.emoji} "Teach me something you learned!"`),
       input,
-      h("button", { class: "btn primary big", type: "submit" }, "Start teaching"),
+      h("div", { class: "chips" }, ...ideas.map((i) => h("button", { type: "button", class: "chip", onclick: () => ((input.value = i), sfx.tap()) }, i))),
+      h("button", { class: "btn primary big", type: "submit", style: `--btn:${t.color}` }, "Start teaching"),
     );
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (input.value.trim().length < 2) return toast("Type what you learned first.");
       startSession(selected, mode, persona, { subject: input.value.trim() });
     });
-    render(app, h("main", { class: "screen" }, backBar(back), h("h1", {}, "Teach me something!"), form));
-    input.focus();
+    render(app, screen("", topBar(back, `${mode.emoji} ${mode.name}`), h("h1", { class: "hero-title" }, "Be the teacher"), form));
     return;
   }
   const type = mode.topicKind === "headline" ? "headline" : "topic";
@@ -271,23 +407,23 @@ async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
   }
   const categories = [...new Set(cards.map((c) => c.category))];
   let active = "All";
-  const list = h("div", { class: "grid" });
-  const tabs = h("div", { class: "tabs" });
+  const list = h("div", { class: "topic-list" });
+  const tabs = h("div", { class: "chips scroll" });
   const draw = () => {
     tabs.replaceChildren(
-      ...["All", ...categories].map((c) =>
-        h("button", { class: `tab ${c === active ? "active" : ""}`, onclick: () => ((active = c), draw()) }, c),
-      ),
+      ...["All", ...categories].map((c) => h("button", { class: `chip ${c === active ? "active" : ""}`, onclick: () => ((active = c), sfx.tap(), draw()) }, c)),
     );
     const shown = cards.filter((c) => active === "All" || c.category === active);
     list.replaceChildren(
       ...shown.map((c) =>
         h(
           "button",
-          { class: "choice topic", onclick: () => startSession(selected, mode, persona, { contentId: c.id }) },
-          h("span", { class: "badge soft" }, c.category),
+          { class: "topic-card", onclick: () => startSession(selected, mode, persona, { contentId: c.id }) },
+          h("span", { class: "topic-cat" }, c.category),
           type === "headline" ? h("strong", { class: "headline" }, `“${c.text}”`) : h("strong", {}, c.title ?? ""),
-          type === "headline" ? h("span", { class: "muted small" }, c.source ?? "") : h("span", { class: "muted small" }, (c.sides ?? []).join("  vs.  ")),
+          type === "headline"
+            ? h("span", { class: "muted small" }, c.source ?? "")
+            : h("span", { class: "topic-sides" }, h("span", {}, c.sides?.[0] ?? ""), h("em", {}, "vs"), h("span", {}, c.sides?.[1] ?? "")),
         ),
       ),
     );
@@ -295,24 +431,31 @@ async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
   const surprise = h(
     "button",
     {
-      class: "btn",
-      onclick: () => {
+      class: "dice-btn",
+      style: `--c:${t.color}`,
+      onclick: (e: Event) => {
         const c = cards[Math.floor(Math.random() * cards.length)];
-        if (c) startSession(selected, mode, persona, { contentId: c.id });
+        (e.currentTarget as HTMLElement).classList.add("roll");
+        sfx.tap();
+        if (c) setTimeout(() => startSession(selected, mode, persona, { contentId: c.id }), 450);
       },
     },
-    "🎲 Surprise me",
+    h("span", { class: "dice" }, "🎲"),
+    " Surprise me!",
   );
-  const suggest = type === "topic" ? h("button", { class: "btn", onclick: () => showSuggest(selected[0], () => showTopics(selected, mode, persona)) }, "💡 Suggest a topic") : null;
+  const suggest = type === "topic" ? h("button", { class: "btn ghost", onclick: () => showSuggest(selected[0], () => showTopics(selected, mode, persona)) }, "💡 Suggest a question") : null;
   draw();
-  render(app, h("main", { class: "screen" }, backBar(back), h("h1", {}, type === "headline" ? "Pick a headline to investigate" : "Pick a question"), h("div", { class: "row" }, surprise, suggest), tabs, list));
+  render(
+    app,
+    screen("", topBar(back, `${persona.emoji} vs ${selected.map((k) => k.name).join(" & ")}`), h("h1", { class: "hero-title" }, type === "headline" ? "Pick a headline to investigate" : "Pick a question"), surprise, tabs, list, suggest),
+  );
 }
 
 function showSuggest(kid: Kid, back: () => void) {
-  const title = h("input", { class: "big-input", maxlength: "200", placeholder: "Your question, e.g. Should pizza be a vegetable?" }) as HTMLInputElement;
-  const a = h("input", { class: "big-input", maxlength: "120", placeholder: "One side, e.g. Yes, it should" }) as HTMLInputElement;
-  const b = h("input", { class: "big-input", maxlength: "120", placeholder: "Other side, e.g. No, it shouldn't" }) as HTMLInputElement;
-  const form = h("form", { class: "card" }, h("label", { class: "label" }, "Your debate question"), title, a, b, h("button", { class: "btn primary big", type: "submit" }, "Send to a parent"));
+  const title = h("input", { class: "big-input", maxlength: "200", placeholder: "e.g. Should pizza count as a vegetable?", "aria-label": "Question" }) as HTMLInputElement;
+  const a = h("input", { class: "big-input", maxlength: "120", placeholder: "One side, e.g. Yes, it should", "aria-label": "One side" }) as HTMLInputElement;
+  const b = h("input", { class: "big-input", maxlength: "120", placeholder: "Other side, e.g. No way", "aria-label": "Other side" }) as HTMLInputElement;
+  const form = h("form", { class: "panel" }, h("label", { class: "label" }, "Your debate question"), title, a, b, h("button", { class: "btn primary big", type: "submit" }, "Send to a parent"));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
@@ -323,7 +466,7 @@ function showSuggest(kid: Kid, back: () => void) {
       handleError(err);
     }
   });
-  render(app, h("main", { class: "screen" }, backBar(back), h("h1", {}, "Suggest a topic"), form));
+  render(app, screen("", topBar(back), h("h1", { class: "hero-title" }, "Suggest a question"), form));
 }
 
 async function startSession(selected: Kid[], mode: Mode, persona: Persona, topic: { contentId?: number; subject?: string }) {
@@ -341,95 +484,205 @@ async function startSession(selected: Kid[], mode: Mode, persona: Persona, topic
   }
 }
 
+// ---------- tug of war ----------
+interface Side {
+  name: string;
+  color: string;
+  face: HTMLElement;
+}
+
+class TugOfWar {
+  el: HTMLElement;
+  private knot: HTMLElement;
+  private rope: HTMLElement;
+  private caption: HTMLElement;
+  private pops: HTMLElement;
+  private leftEl: HTMLElement;
+  private rightEl: HTMLElement;
+  value = 0;
+
+  constructor(private left: Side, private right: Side, private single: boolean) {
+    this.knot = h("div", { class: "tug-knot" }, h("span", {}, "🚩"));
+    this.rope = h("div", { class: "tug-rope" }, h("div", { class: "tug-mid" }), this.knot);
+    this.caption = h("div", { class: "tug-caption", "aria-live": "polite" }, "Make a good thinking move to pull the rope!");
+    this.pops = h("div", { class: "tug-pops" });
+    this.leftEl = h("div", { class: "tug-side left", style: `--c:${left.color}` }, left.face, h("span", {}, left.name));
+    this.rightEl = h("div", { class: "tug-side right", style: `--c:${right.color}` }, right.face, h("span", {}, right.name));
+    this.el = h(
+      "section",
+      { class: "tug", style: `--lc:${left.color};--rc:${right.color}`, "aria-label": "Tug of war score" },
+      h("div", { class: "tug-row" }, this.leftEl, this.rope, this.rightEl),
+      this.caption,
+      this.pops,
+    );
+  }
+
+  set(value: number) {
+    this.value = value;
+    // Positive pulls toward the left side.
+    this.knot.style.left = `${50 - value / 2}%`;
+    this.rope.style.setProperty("--lean", String(value / 100));
+    this.leftEl.classList.toggle("winning", value > 15);
+    this.rightEl.classList.toggle("winning", value < -15);
+  }
+
+  call(e: Extract<TurnEvent, { type: "referee" }>) {
+    const toLeft = e.delta > 0 || (e.delta === 0 && e.rope >= 100);
+    const who = toLeft ? this.left : this.right;
+    this.set(e.rope);
+    const side = toLeft ? this.leftEl : this.rightEl;
+    side.classList.remove("tug-flex");
+    void side.offsetWidth;
+    side.classList.add("tug-flex");
+    const pop = h("div", { class: `tug-pop ${toLeft ? "left" : "right"}`, style: `--c:${who.color}` }, h("strong", {}, `+${e.points}`), h("span", {}, e.label));
+    this.pops.append(pop);
+    setTimeout(() => pop.remove(), 2600);
+    this.caption.textContent = e.comment || this.mood();
+    if (this.single && !toLeft) sfx.pullDown();
+    else sfx.pullUp(e.points);
+    buzz(toLeft ? 20 : 8);
+  }
+
+  mood(): string {
+    const v = this.value;
+    const l = this.left.name;
+    const r = this.right.name;
+    if (this.single) {
+      if (v >= 60) return `${l} is crushing it! 💪`;
+      if (v >= 20) return `${l} is pulling ahead!`;
+      if (v > -20) return "Neck and neck!";
+      return `${r} is ahead. Give a reason to pull back!`;
+    }
+    if (v >= 20) return `${l} is pulling ahead!`;
+    if (v <= -20) return `${r} is pulling ahead!`;
+    return "Neck and neck!";
+  }
+}
+
 // ---------- session ----------
+type CoachState = "idle" | "listening" | "thinking" | "speaking";
+
 function showSession(session: Session, selected: Kid[], mode: Mode, persona: Persona) {
   let busy = false;
   let ended = false;
   let nextSpeakerId: number | null = selected[0].id;
   let currentBubble: HTMLElement | null = null;
-
-  const stageLabel = h("span", { class: "stage" }, "Starting…");
-  const dots = h("span", { class: "dots" });
-  const transcript = h("div", { class: "transcript", "aria-live": "polite" });
-  const status = h("div", { class: "status" }, "");
-  const typeInput = h("input", { class: "type-input", placeholder: "Or type your answer…", maxlength: "500" }) as HTMLInputElement;
-  const typeForm = h("form", { class: "type-form" }, typeInput, h("button", { class: "btn", type: "submit" }, "Send"));
-  const finishBtn = h("button", { class: "btn ghost small", onclick: () => finish() }, "Finish & recap");
-
+  let activeMic: HTMLButtonElement | null = null;
+  const t = theme(persona.id);
   const kidById = new Map(selected.map((k) => [k.id, k]));
-  const talkButtons = selected.map((k) => {
+  const dinner = selected.length > 1;
+  const before = new Map(selected.map((k) => [k.id, k.progress]));
+
+  // --- header: close, stage path, mute
+  const stagePath = h("div", { class: "stage-path", "aria-label": "Progress" });
+  const stageLabel = h("div", { class: "stage-label" }, "Warming up…");
+
+  // --- tug of war
+  const leftKid = dinner ? (kidById.get(session.sides?.[0]?.kidId ?? selected[0].id) ?? selected[0]) : selected[0];
+  const rightKid = dinner ? (selected.find((k) => k.id !== leftKid.id) ?? selected[1]) : null;
+  const tug = new TugOfWar(
+    { name: leftKid.name, color: leftKid.color, face: avatar(leftKid, "s") },
+    rightKid
+      ? { name: rightKid.name, color: rightKid.color, face: avatar(rightKid, "s") }
+      : { name: persona.name.replace(/^The /, ""), color: t.color, face: h("span", { class: "avatar s persona", style: `--kid:${t.color}` }, persona.emoji) },
+    !dinner,
+  );
+  tug.set(session.rope ?? 0);
+
+  // --- coach stage
+  const coachFace = h("div", { class: "coach-face", "data-state": "idle", style: `--c:${t.color};--soft:${t.soft}` }, h("span", { class: "coach-emoji" }, persona.emoji), h("span", { class: "coach-ring" }), h("span", { class: "coach-ring r2" }));
+  const coachStatus = h("div", { class: "coach-status", "aria-live": "polite" }, `${persona.name} is getting ready…`);
+  const setCoach = (s: CoachState, text?: string) => {
+    coachFace.dataset.state = s;
+    if (text !== undefined) coachStatus.textContent = text;
+  };
+  player.onStart = () => setCoach("speaking", `${persona.name} is talking…`);
+  player.onIdle = () => {
+    if (!busy && !recorder.recording) setCoach("idle", ended ? "All done!" : yourTurnText());
+  };
+
+  // --- topic card
+  let topicCard: HTMLElement | null = null;
+  if (session.topic.kind === "headline") {
+    topicCard = h("div", { class: "topic-strip headline" }, h("strong", {}, `“${session.topic.text}”`), h("span", { class: "muted small" }, session.topic.source ?? ""));
+  } else if (session.topic.kind === "opinion" || session.topic.kind === "subject") {
+    topicCard = h("div", { class: "topic-strip" }, h("strong", {}, session.topic.kind === "subject" ? `Teaching: ${session.title}` : session.title));
+  }
+  if (session.sides && topicCard) {
+    topicCard.append(
+      h("div", { class: "side-tags" }, ...session.sides.map((s) => h("span", { class: "side-tag", style: `--kid:${kidById.get(s.kidId)?.color ?? "#888"}` }, `${kidById.get(s.kidId)?.name}: ${s.side}`))),
+    );
+  }
+
+  // --- transcript
+  const transcript = h("div", { class: "transcript", "aria-live": "polite" });
+
+  // --- controls
+  const voiceIn = me.features.voiceInput && Recorder.supported();
+  const micOrder = dinner && rightKid ? [leftKid, rightKid] : selected;
+  const micButtons = micOrder.map((k) => {
     const b = h(
       "button",
-      { class: "talk", style: `--kid:${k.color}`, "data-kid": String(k.id) },
-      h("span", { class: "mic" }, "🎤"),
-      h("span", { class: "talk-label" }, selected.length > 1 ? k.name : "Tap to talk"),
+      { class: `mic ${dinner ? "duo" : ""}`, style: `--kid:${k.color}`, "data-kid": String(k.id), "aria-label": dinner ? `${k.name}: tap to talk` : "Tap to talk" },
+      h("span", { class: "mic-icon", "aria-hidden": "true" }, "🎤"),
+      h("span", { class: "mic-wave", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i"), h("i")),
+      h("span", { class: "mic-label" }, dinner ? k.name : "Tap to talk"),
     ) as HTMLButtonElement;
     b.addEventListener("click", () => toggleTalk(k.id, b));
     return b;
   });
-  const voiceIn = me.features.voiceInput && Recorder.supported();
-  const controls = h("div", { class: "controls" }, voiceIn ? h("div", { class: "talk-row" }, ...talkButtons) : null, typeForm, h("div", { class: "row end" }, finishBtn));
-
-  const extras: (HTMLElement | null)[] = [];
-  if (session.topic.kind === "headline") {
-    extras.push(h("div", { class: "headline-card" }, h("div", { class: "headline" }, `“${session.topic.text}”`), h("div", { class: "muted small" }, `Source: ${session.topic.source}`)));
-  } else if (session.topic.kind === "opinion") {
-    extras.push(h("div", { class: "topic-banner" }, session.title));
-  } else if (session.topic.kind === "subject") {
-    extras.push(h("div", { class: "topic-banner" }, `Teaching: ${session.title}`));
-  }
-  if (session.sides) {
-    extras.push(
-      h(
-        "div",
-        { class: "sides" },
-        ...session.sides.map((s) => h("div", { class: "side", style: `--kid:${kidById.get(s.kidId)?.color ?? "#888"}` }, h("strong", {}, kidById.get(s.kidId)?.name ?? ""), h("span", {}, s.side))),
-      ),
-    );
-  }
+  const typeInput = h("input", { class: "type-input", placeholder: "Type your answer…", maxlength: "500", "aria-label": "Type your answer" }) as HTMLInputElement;
+  const typeForm = h("form", { class: `type-form ${voiceIn ? "hidden" : ""}` }, typeInput, h("button", { class: "btn primary", type: "submit" }, "Send"));
+  const keyboardBtn = h("button", { class: "icon-btn soft", "aria-label": "Type instead", onclick: () => toggleKeyboard() }, "⌨️");
+  const finishBtn = h("button", { class: "icon-btn soft", "aria-label": "Finish and recap", onclick: () => finish() }, "🏁");
+  const dock = h(
+    "div",
+    { class: "dock" },
+    typeForm,
+    h("div", { class: "dock-row" }, voiceIn ? keyboardBtn : h("span"), voiceIn ? h("div", { class: "mic-row" }, ...micButtons) : h("span", { class: "muted small" }, "Type your answer above"), finishBtn),
+  );
 
   render(
     app,
     h(
       "main",
-      { class: "screen session" },
-      h(
-        "header",
-        { class: "session-top" },
-        h("button", { class: "btn ghost small", onclick: () => leave() }, "✕"),
-        h("div", { class: "who" }, h("span", { class: "emoji" }, persona.emoji), h("strong", {}, persona.name)),
-        h("div", { class: "progress" }, stageLabel, dots),
-      ),
-      ...extras,
+      { class: "screen session", style: `--c:${t.color};--soft:${t.soft}` },
+      h("header", { class: "session-top" }, h("button", { class: "icon-btn", "aria-label": "Leave", onclick: () => leave() }, "✕"), h("div", { class: "stage-box" }, stagePath, stageLabel), muteButton()),
+      tug.el,
+      h("div", { class: "coach-stage" }, coachFace, h("div", {}, h("strong", { class: "coach-name" }, persona.name), coachStatus)),
+      topicCard,
       transcript,
-      status,
-      controls,
+      dock,
     ),
   );
 
+  function yourTurnText() {
+    if (dinner && nextSpeakerId) return `${kidById.get(nextSpeakerId)?.name}'s turn! Tap your mic.`;
+    return voiceIn ? "Your turn! Tap the mic." : "Your turn! Type your answer.";
+  }
+
+  function toggleKeyboard() {
+    typeForm.classList.toggle("hidden");
+    if (!typeForm.classList.contains("hidden")) typeInput.focus();
+  }
+
   function leave() {
+    if (!ended && !confirm("Leave this game? You can start a new one anytime.")) return;
     player.stop();
     recorder.cancel();
-    if (!ended && !confirm("Leave this session? You can start a new one anytime.")) return;
     goHome();
   }
 
-  function setBusy(v: boolean, msg = "") {
+  function setBusy(v: boolean) {
     busy = v;
-    status.textContent = msg;
-    for (const b of talkButtons) b.disabled = v && !recorder.recording;
+    for (const b of micButtons) b.disabled = v && b !== activeMic;
     typeInput.disabled = v;
     finishBtn.toggleAttribute("disabled", v);
   }
 
   function updateSpeaker() {
-    for (const b of talkButtons) {
-      const id = Number(b.dataset.kid);
-      b.classList.toggle("next", selected.length > 1 && id === nextSpeakerId);
-    }
-    if (selected.length > 1 && nextSpeakerId && !ended) {
-      status.textContent = `${kidById.get(nextSpeakerId)?.name}'s turn`;
-    }
+    for (const b of micButtons) b.classList.toggle("next", dinner && Number(b.dataset.kid) === nextSpeakerId);
+    if (!player.busy && !ended) setCoach("idle", yourTurnText());
   }
 
   function addBubble(role: "kid" | "coach", text: string, kidId?: number) {
@@ -437,11 +690,11 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     const bubble = h(
       "div",
       { class: `bubble ${role}`, style: kid ? `--kid:${kid.color}` : "" },
-      role === "kid" && selected.length > 1 ? h("span", { class: "speaker" }, kid?.name ?? "") : null,
+      role === "kid" && dinner ? h("span", { class: "speaker" }, kid?.name ?? "") : null,
       h("span", { class: "text" }, text),
     );
     transcript.append(bubble);
-    bubble.scrollIntoView({ behavior: "smooth", block: "end" });
+    transcript.scrollTop = transcript.scrollHeight;
     return bubble.querySelector(".text") as HTMLElement;
   }
 
@@ -449,34 +702,40 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     switch (e.type) {
       case "kid":
         addBubble("kid", e.text, e.speakerKidId);
-        status.textContent = "Thinking…";
+        setCoach("thinking", `${persona.name} is thinking…`);
         break;
       case "delta":
-        if (!currentBubble) {
-          currentBubble = addBubble("coach", "");
-          status.textContent = "";
-        }
+        if (!currentBubble) currentBubble = addBubble("coach", "");
         currentBubble.textContent += e.text;
-        currentBubble.parentElement?.scrollIntoView({ block: "end" });
+        transcript.scrollTop = transcript.scrollHeight;
         break;
       case "audio":
         player.enqueue(e.seq, e.data);
+        break;
+      case "referee":
+        tug.call(e);
         break;
       case "paused":
         currentBubble = addBubble("coach", e.text);
         currentBubble.parentElement?.classList.add("paused");
         break;
-      case "done":
+      case "done": {
         if (currentBubble && e.text) currentBubble.textContent = e.text;
         currentBubble = null;
         stageLabel.textContent = e.stage.label;
-        dots.replaceChildren(...Array.from({ length: e.stage.count }, (_, i) => h("i", { class: i <= e.stage.index ? "on" : "" })));
+        stagePath.replaceChildren(
+          ...Array.from({ length: e.stage.count }, (_, i) => h("i", { class: i < e.stage.index ? "done" : i === e.stage.index ? "on" : "" })),
+        );
+        tug.set(e.rope ?? tug.value);
         nextSpeakerId = e.nextSpeakerId;
         if (e.ended) {
           ended = true;
-          controls.replaceChildren(h("button", { class: "btn primary big", onclick: () => showEnd(session) }, mode.id === "dinner_table" ? "See the scores" : "All done!"));
+          dock.replaceChildren(
+            h("button", { class: "btn primary big glow", onclick: () => (player.stop(), showEnd(session, selected, mode, persona, tug.value, before)) }, "🏆 See your results"),
+          );
         }
         break;
+      }
       case "error":
         toast(e.message);
         break;
@@ -484,13 +743,15 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
   }
 
   async function runStream(url: string, init: RequestInit, thinking: string) {
-    setBusy(true, thinking);
+    setBusy(true);
+    setCoach("thinking", thinking);
     currentBubble = null;
     try {
       await stream(url, init, onEvent);
     } catch (err) {
       handleError(err);
     } finally {
+      activeMic = null;
       setBusy(false);
       updateSpeaker();
     }
@@ -500,23 +761,31 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     player.unlock();
     if (recorder.recording) {
       button.classList.remove("recording");
+      sfx.recStop();
+      buzz();
       const blob = await recorder.stop();
       if (!blob) {
+        activeMic = null;
         setBusy(false);
+        updateSpeaker();
         return toast("Tap once to start, talk, then tap again when you're done.");
       }
-      await runStream(`/api/sessions/${session.id}/turn?speakerKidId=${kidId}`, { headers: { "Content-Type": blob.type.split(";")[0] }, body: blob }, "Listening…");
+      await runStream(`/api/sessions/${session.id}/turn?speakerKidId=${kidId}`, { headers: { "Content-Type": blob.type.split(";")[0] }, body: blob }, "Listening to you…");
       return;
     }
     if (busy || ended) return;
     player.stop();
     try {
       await recorder.start();
+      activeMic = button;
       button.classList.add("recording");
-      for (const b of talkButtons) if (b !== button) b.disabled = true;
-      status.textContent = "Listening… tap again when you're done";
+      sfx.recStart();
+      buzz();
+      setBusy(true);
+      setCoach("listening", "I'm listening… tap again when you're done");
     } catch {
       toast("I can't use the microphone. Check permissions, or type instead.");
+      typeForm.classList.remove("hidden");
     }
   }
 
@@ -527,12 +796,14 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     player.unlock();
     player.stop();
     typeInput.value = "";
-    const speakerKidId = selected.length > 1 ? (nextSpeakerId ?? selected[0].id) : selected[0].id;
-    await runStream(`/api/sessions/${session.id}/turn`, { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, speakerKidId }) }, "Thinking…");
+    sfx.tap();
+    const speakerKidId = dinner ? (nextSpeakerId ?? selected[0].id) : selected[0].id;
+    await runStream(`/api/sessions/${session.id}/turn`, { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, speakerKidId }) }, `${persona.name} is thinking…`);
   });
 
   async function finish() {
     if (busy || ended) return;
+    if (!confirm("Finish now and get your recap?")) return;
     player.stop();
     await runStream(`/api/sessions/${session.id}/finish`, {}, "Wrapping up…");
   }
@@ -540,51 +811,83 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
   runStream(`/api/sessions/${session.id}/start`, {}, `${persona.name} is getting ready…`);
 }
 
-async function showEnd(session: Session) {
+// ---------- recap ----------
+async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: Persona, rope: number, before: Map<number, Progress>) {
   player.stop();
+  const dinner = selected.length > 1;
   type Score = { name: string; total: number; reasons: number; evidence: number; responded: number; steelman: number; praise: string };
   let scores: Score[] | null = null;
-  if (session.mode === "dinner_table") {
-    try {
-      const full = await get<{ scores: Score[] | null }>(`/api/sessions/${session.id}/scores`);
-      scores = full.scores;
-    } catch {
-      scores = null;
-    }
+  const [after, scoreRes] = await Promise.all([
+    Promise.all(selected.map((k) => get<Progress>(`/api/kids/${k.id}/progress`).catch(() => null))),
+    dinner ? get<{ scores: Score[] | null }>(`/api/sessions/${session.id}/scores`).catch(() => ({ scores: null })) : Promise.resolve({ scores: null }),
+  ]);
+  scores = scoreRes.scores;
+
+  // Headline result
+  let title: string;
+  let stars: number;
+  if (dinner) {
+    const leftId = session.sides?.[0]?.kidId ?? selected[0].id;
+    const left = selected.find((k) => k.id === leftId) ?? selected[0];
+    const right = selected.find((k) => k.id !== left.id) ?? selected[1];
+    title = rope > 15 ? `${left.name} wins the rope!` : rope < -15 ? `${right.name} wins the rope!` : "It's a tie! Great debate!";
+    stars = 3;
+  } else {
+    stars = rope >= 60 ? 3 : rope >= 20 ? 2 : 1;
+    title = rope >= 60 ? "Total victory!" : rope >= 20 ? `You beat ${persona.name}!` : rope > -20 ? "Super close match!" : "Good fight! Rematch?";
   }
+
+  const kidRows = selected.map((k, i) => {
+    const b = before.get(k.id);
+    const a = after[i];
+    if (!a) return null;
+    const gained = Math.max(0, a.xp - (b?.xp ?? 0));
+    const newBadges = a.badges.filter((x) => x.earned && !b?.badges.find((y) => y.id === x.id)?.earned);
+    const levelUp = b && a.level > b.level;
+    return h(
+      "div",
+      { class: "reward-card", style: `--kid:${k.color}` },
+      h("div", { class: "reward-top" }, avatar(k, "m"), h("div", {}, h("strong", {}, k.name), h("div", { class: "muted small" }, `Level ${a.level} · ${a.levelName}`)), h("span", { class: "xp-gain" }, `+${gained} XP`)),
+      xpBar(a, k.color),
+      levelUp ? h("div", { class: "level-up" }, `⬆️ Level up! You're now a ${a.levelName}!`) : null,
+      ...newBadges.map((x) => h("div", { class: "new-badge" }, h("span", { class: "badge-emoji big" }, x.emoji), h("div", {}, h("strong", {}, `New badge: ${x.name}`), h("div", { class: "muted small" }, x.description)))),
+      a.streak > 0 ? h("div", { class: "muted small" }, `🔥 ${a.streak}-day streak`) : null,
+    );
+  });
+
+  const anyNewBadge = selected.some((k, i) => after[i]?.badges.some((x) => x.earned && !before.get(k.id)?.badges.find((y) => y.id === x.id)?.earned));
+
   render(
     app,
-    h(
-      "main",
-      { class: "screen center" },
+    screen(
+      "recap",
+      h("div", { class: "trophy pop-in", "aria-hidden": "true" }, rope >= 20 || dinner ? "🏆" : "🌟"),
+      h("h1", { class: "hero-title" }, title),
+      h("div", { class: "stars", "aria-label": `${stars} of 3 stars` }, ...[0, 1, 2].map((i) => h("span", { class: i < stars ? "on" : "", style: `--i:${i}` }, "★"))),
+      h("p", { class: "muted center-text" }, "Every reason you gave made your brain stronger."),
+      ...kidRows,
+      scores
+        ? h(
+            "div",
+            { class: "panel scores" },
+            h("h2", {}, `${persona.emoji} Referee's scorecard`),
+            ...scores.map((s) =>
+              h("div", { class: "score" }, h("strong", {}, `${s.name}: ${s.total} points`), h("span", { class: "muted small" }, `Reasons ${s.reasons} · Evidence ${s.evidence} · Responding ${s.responded} · Best-argument ${s.steelman}`), h("span", {}, s.praise)),
+            ),
+          )
+        : null,
       h(
         "div",
-        { class: "card narrow" },
-        h("div", { class: "logo" }, "🌟"),
-        h("h1", {}, "Great thinking!"),
-        scores
-          ? h(
-              "div",
-              { class: "scores" },
-              ...scores.map((s) =>
-                h(
-                  "div",
-                  { class: "score" },
-                  h("strong", {}, `${s.name}: ${s.total} points`),
-                  h("span", { class: "muted small" }, `Reasons ${s.reasons} · Evidence ${s.evidence} · Responding ${s.responded} · Best-argument ${s.steelman}`),
-                  h("span", {}, s.praise),
-                ),
-              ),
-            )
-          : h("p", { class: "muted" }, "Every question you answered made your thinking stronger."),
-        h("button", { class: "btn primary big", onclick: () => goHome() }, "Back to start"),
+        { class: "recap-actions" },
+        h("button", { class: "btn primary big", onclick: () => (sfx.tap(), dinner ? goHome() : loadFamily().then(() => showHub(kids.find((k) => k.id === selected[0].id) ?? selected[0]))) }, dinner ? "Back to start" : "Play again"),
+        h("button", { class: "btn ghost", onclick: () => goHome() }, "Home"),
       ),
     ),
   );
-}
-
-function backBar(onBack: () => void) {
-  return h("div", { class: "backbar" }, h("button", { class: "btn ghost small", onclick: onBack }, "← Back"));
+  void mode;
+  sfx.win();
+  confetti();
+  if (anyNewBadge) setTimeout(() => sfx.badge(), 900);
 }
 
 boot().catch(handleError);
