@@ -23,6 +23,7 @@ export function h(tag: string, attrs: Attrs = {}, ...children: Child[]): HTMLEle
 
 export function render(root: HTMLElement, node: Node): void {
   root.replaceChildren(node);
+  document.querySelectorAll("canvas.confetti").forEach((c) => c.remove());
   window.scrollTo(0, 0);
 }
 

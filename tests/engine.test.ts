@@ -380,9 +380,13 @@ describe("kid progress", () => {
     const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "opinion_defense", topic: { contentId: await topicId("topic") } });
     await playToEnd(s.id);
     const after = await kidProgress(ctx.store.db, k.id, "UTC");
-    // 6 kid turns x 3 points x 5 XP + 10 for finishing
-    expect(after.xp).toBe(100);
-    expect(after.level).toBe(2);
+    // 6 kid turns x 3 points x 5 XP = 90, capped at 40 per game, + 10 for finishing
+    expect(after.xp).toBe(50);
+    expect(after).toMatchObject({ level: 1, xpIntoLevel: 50, xpForLevel: 60 });
+    const s2 = await ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "opinion_defense", topic: { contentId: await topicId("topic") } });
+    await playToEnd(s2.id);
+    // 100 XP: level 2 starts at 60 and the next level costs 80.
+    expect(await kidProgress(ctx.store.db, k.id, "UTC")).toMatchObject({ xp: 100, level: 2, xpIntoLevel: 40, xpForLevel: 80 });
     expect(after.streak).toBe(1);
     const earned = after.badges.filter((b) => b.earned).map((b) => b.id);
     expect(earned).toEqual(expect.arrayContaining(["first", "open", "rope"]));

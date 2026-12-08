@@ -135,17 +135,22 @@ try {
   await page.getByRole("button", { name: "🏆 See your results" }).click();
   await page.locator(".xp-gain").first().waitFor();
   const gain = await page.locator(".xp-gain").first().textContent();
-  check(gain === "+20 XP", `recap shows XP earned (${gain})`);
+  check(/^\+\d+ XP$/.test(gain ?? ""), `recap shows XP earned (${gain})`);
   check((await page.locator(".new-badge").count()) >= 1, "recap shows a newly earned badge");
   await page.waitForTimeout(800);
   await page.screenshot({ path: `${SHOTS}/recap.png`, fullPage: true });
   await page.getByRole("button", { name: "Play again" }).click();
+  await page.locator(".persona-card").first().waitFor();
+  check(true, "play again goes back to the same game's coach picker");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByText("Pick a game").waitFor();
-  check(true, "play again returns to the hub");
 
   // Philosopher's Arena: gallery -> Socrates -> level tabs -> question -> debate with his portrait -> recap.
   await page.locator(".game-card", { hasText: "Philosopher's Arena" }).click();
   await page.getByText("Pick a philosopher").waitFor();
+  const starters = await page.locator(".ph-card").count();
+  check(starters >= 8 && starters <= 20, `gallery opens on a short "Start here" list (${starters})`);
+  await page.locator(".chip", { hasText: /^All$/ }).click();
   const phCount = await page.locator(".ph-card").count();
   check(phCount >= 100, `philosopher gallery lists the roster (${phCount})`);
   check((await page.locator(".ph-card svg").count()) === phCount, "every philosopher has a cartoon portrait");
@@ -175,8 +180,11 @@ try {
   await page.getByRole("button", { name: "🏆 See your results" }).click();
   await page.locator(".xp-gain").first().waitFor();
   check(true, "philosopher debate ends with the recap and XP");
+  await page.waitForTimeout(1200);
   await page.screenshot({ path: `${SHOTS}/philosopher-recap.png`, fullPage: true });
-  await page.getByRole("button", { name: "Play again" }).click();
+  check((await page.locator(".recap-portrait svg, svg.recap-portrait").count()) === 1, "philosopher recap shows the portrait");
+  check((await page.locator(".move-chip").count()) >= 1, "recap lists the kid's best moves");
+  await page.getByRole("button", { name: "Pick another game" }).click();
   await page.getByText("Pick a game").waitFor();
   await page.getByRole("button", { name: "Back", exact: true }).click();
 

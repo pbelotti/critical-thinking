@@ -20,8 +20,24 @@ export interface Progress {
   badges: Badge[];
 }
 
-const XP_PER_LEVEL = 60;
-const LEVEL_NAMES = ["Curious Cub", "Question Asker", "Reason Finder", "Evidence Hunter", "Sharp Thinker", "Debate Ace", "Logic Legend", "Master Mind"];
+/** XP needed to go from `level` to the next one: 60, 80, 100, ... so later levels take longer. */
+const xpToNext = (level: number) => 60 + 20 * (level - 1);
+/** Max XP from referee calls in one session, so short and long games (and both ages) earn about the same. */
+const SESSION_CALL_XP_CAP = 40;
+const FINISH_XP = 10;
+const LEVEL_NAMES = [
+  "Curious Cub",
+  "Question Asker",
+  "Reason Finder",
+  "Evidence Hunter",
+  "Sharp Thinker",
+  "Debate Ace",
+  "Logic Legend",
+  "Idea Inventor",
+  "Wise Owl",
+  "Philosopher King",
+  "Master Mind",
+];
 
 interface Row {
   id: number;
@@ -52,11 +68,14 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
       ORDER BY s.started_at`,
     [kidId, timeZone],
   );
-  const { rows: calls } = await db.query<{ move: string; points: number; pull: string; mode: string }>(
-    `SELECT t.referee_json->>'move' AS move, (t.referee_json->>'points')::int AS points,
-            t.referee_json->>'pull' AS pull, s.mode
+  // In dinner-table the referee can pull toward the kid who wasn't speaking, so those calls count for the kid pulled.
+  const { rows: calls } = await db.query<{ session_id: number; move: string; points: number; pull: string; mode: string; own: boolean }>(
+    `SELECT s.id AS session_id, t.referee_json->>'move' AS move, (t.referee_json->>'points')::int AS points,
+            t.referee_json->>'pull' AS pull, s.mode, t.speaker_kid_id = $1 AS own
        FROM turns t JOIN sessions s ON s.id = t.session_id
-      WHERE t.speaker_kid_id = $1 AND t.referee_json IS NOT NULL`,
+      WHERE t.referee_json IS NOT NULL
+        AND ((s.mode <> 'dinner_table' AND t.speaker_kid_id = $1)
+          OR (s.mode = 'dinner_table' AND $1 = ANY(s.kid_ids) AND (t.speaker_kid_id = $1 OR t.referee_json->>'pull' = $1::text)))`,
     [kidId],
   );
 
@@ -64,7 +83,9 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
   const finished = played.filter((s) => s.ended);
   const myPull = (c: { pull: string; mode: string }) => (c.mode === "dinner_table" ? c.pull === String(kidId) : c.pull === "kid");
   const earnedCalls = calls.filter(myPull);
-  const xp = earnedCalls.reduce((n, c) => n + c.points * 5, 0) + finished.length * 10;
+  const perSession = new Map<number, number>();
+  for (const c of earnedCalls) perSession.set(c.session_id, (perSession.get(c.session_id) ?? 0) + c.points * 5);
+  const xp = [...perSession.values()].reduce((n, v) => n + Math.min(v, SESSION_CALL_XP_CAP), 0) + finished.length * FINISH_XP;
 
   // Streak: consecutive days (ending today or yesterday) with at least one played session.
   const days = new Set(played.map((s) => s.day));
@@ -78,7 +99,7 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
     cursor.setDate(cursor.getDate() - 1);
   }
 
-  const count = (move: string) => earnedCalls.filter((c) => c.move === move).length;
+  const count = (move: string) => earnedCalls.filter((c) => c.own && c.move === move).length;
   const modes = new Set(played.map((s) => s.mode));
   const personas = new Set(played.map((s) => s.persona).filter((p) => p !== "philosopher"));
   const philosophers = new Set(finished.map((s) => s.philosopher_id).filter(Boolean));
@@ -98,7 +119,7 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
     { id: "tricks", name: "Trick Spotter", emoji: "🎩", description: "Spot 5 reasoning tricks", earned: count("spotted_trick") >= 5 },
     { id: "teacher", name: "Great Teacher", emoji: "🎓", description: "Explain something clearly 5 times", earned: count("explained_clearly") >= 5 },
     { id: "rope", name: "Rope Champion", emoji: "🏆", description: "Win the tug-of-war by a mile", earned: wonRope },
-    { id: "explorer", name: "Explorer", emoji: "🧭", description: "Try every activity", earned: MODE_IDS.every((m) => modes.has(m)) },
+    { id: "explorer", name: "Explorer", emoji: "🧭", description: `Play all ${MODE_IDS.length} games, including Dinner-table with a sibling (${MODE_IDS.filter((m) => modes.has(m)).length}/${MODE_IDS.length})`, earned: MODE_IDS.every((m) => modes.has(m)) },
     { id: "coaches", name: "Met the Crew", emoji: "🎭", description: "Play with 3 different coaches", earned: personas.size >= 3 },
     { id: "thinkers", name: "Met the Thinkers", emoji: "🏛️", description: "Debate 3 different philosophers", earned: philosophers.size >= 3 },
     { id: "deep", name: "Deep Diver", emoji: "🌊", description: "Finish a Deep dive question with a philosopher", earned: deepDive },
@@ -106,13 +127,15 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
     { id: "ten", name: "Thinking Habit", emoji: "⭐", description: "Finish 10 sessions", earned: finished.length >= 10 },
   ];
 
-  const level = Math.floor(xp / XP_PER_LEVEL) + 1;
+  let level = 1;
+  let rest = xp;
+  while (rest >= xpToNext(level)) rest -= xpToNext(level++);
   return {
     xp,
     level,
     levelName: LEVEL_NAMES[Math.min(level - 1, LEVEL_NAMES.length - 1)],
-    xpIntoLevel: xp % XP_PER_LEVEL,
-    xpForLevel: XP_PER_LEVEL,
+    xpIntoLevel: rest,
+    xpForLevel: xpToNext(level),
     streak,
     sessions: finished.length,
     badges,

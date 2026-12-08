@@ -85,7 +85,7 @@ export function confetti(colors: string[] = ["#7c5cff", "#ff8a3d", "#22c55e", "#
   c.scale(dpr, dpr);
   const pieces = Array.from({ length: 140 }, () => ({
     x: innerWidth / 2 + (Math.random() - 0.5) * 120,
-    y: innerHeight * 0.35,
+    y: innerHeight * 0.15,
     vx: (Math.random() - 0.5) * 14,
     vy: -Math.random() * 14 - 4,
     r: Math.random() * Math.PI,

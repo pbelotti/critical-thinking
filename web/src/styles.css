@@ -173,7 +173,7 @@ textarea { min-height: 4em; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .chips.scroll { flex-wrap: nowrap; overflow-x: auto; padding: 12px 2px; margin: 0 -2px; scrollbar-width: none; }
 .chips.scroll::-webkit-scrollbar { display: none; }
-.chip { border: 2px solid var(--line); background: var(--card); border-radius: 999px; padding: 0.4em 1em; white-space: nowrap; font-weight: 800; font-size: 0.9rem; }
+.chip { min-height: 44px; display: inline-flex; align-items: center; border: 2px solid var(--line); background: var(--card); border-radius: 999px; padding: 0.4em 1em; white-space: nowrap; font-weight: 800; font-size: 0.9rem; }
 .chip.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 .dice-btn { width: 100%; border: none; border-radius: var(--radius); padding: 16px; font-size: 1.2rem; font-weight: 900; color: white; background: linear-gradient(120deg, var(--c), color-mix(in srgb, var(--c) 60%, #ff4d6d)); box-shadow: 0 5px 0 color-mix(in srgb, var(--c) 55%, #000); display: flex; align-items: center; justify-content: center; gap: 8px; }
 .dice-btn:active { transform: translateY(4px); box-shadow: 0 1px 0 color-mix(in srgb, var(--c) 55%, #000); }
@@ -213,7 +213,7 @@ textarea { min-height: 4em; }
 .tug-knot { position: absolute; top: 50%; left: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: var(--card); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25); display: grid; place-items: center; font-size: 1rem; transition: left 0.9s var(--pop); }
 .tug-caption { text-align: center; font-size: 0.85rem; font-weight: 800; margin-top: 6px; min-height: 1.3em; color: var(--ink); }
 .tug-pops { position: absolute; inset: 0; pointer-events: none; }
-.tug-pop { position: absolute; top: 4px; display: flex; flex-direction: column; align-items: center; background: var(--c); color: white; border-radius: 14px; padding: 4px 10px; font-size: 0.75rem; font-weight: 800; animation: floatUp 2.6s ease-out forwards; z-index: 3; white-space: nowrap; }
+.tug-pop { position: absolute; top: -30px; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.18); display: flex; flex-direction: column; align-items: center; background: var(--c); color: white; border-radius: 14px; padding: 4px 10px; font-size: 0.75rem; font-weight: 800; animation: floatUp 2.6s ease-out forwards; z-index: 3; white-space: nowrap; }
 .tug-pop strong { font-size: 1.2rem; font-weight: 900; line-height: 1; }
 .tug-pop.left { left: 70px; }
 .tug-pop.right { right: 70px; }
@@ -310,8 +310,8 @@ body[data-area="parent"] { background: var(--bg); }
 label.check input { width: 22px; height: 22px; }
 
 /* toast + confetti */
-#toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(200%); background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 16px; max-width: 90vw; transition: transform 0.3s var(--pop); z-index: 20; text-align: center; font-weight: 700; }
-#toast.show { transform: translateX(-50%) translateY(0); }
+#toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(40px); opacity: 0; visibility: hidden; background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 16px; max-width: 90vw; transition: transform 0.3s var(--pop), opacity 0.2s, visibility 0.3s; z-index: 20; text-align: center; font-weight: 700; }
+#toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
 .confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 30; }
 
 /* animations */
@@ -379,3 +379,23 @@ label.check input { width: 22px; height: 22px; }
 .level-tabs { --c: #4338ca; }
 .own-q { margin-top: 18px; border-top: 5px solid #4338ca; }
 .own-q .btn { align-self: flex-start; }
+
+/* UX review fixes */
+.icon-btn.captioned { display: flex; flex-direction: column; gap: 0; width: 52px; height: 52px; border-radius: 18px; line-height: 1; }
+.icon-btn.captioned small { font-size: 0.68rem; font-weight: 900; margin-top: 2px; }
+.screen.session .topic-strip strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.screen.session .coach-face { width: 48px; height: 48px; border-radius: 16px; }
+.trophy-row { display: flex; align-items: flex-end; justify-content: center; gap: 8px; }
+.recap-portrait { width: 96px; height: 96px; margin-bottom: 8px; }
+.recap-portrait svg, svg.recap-portrait { width: 96px; height: 96px; }
+.best-moves h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.move-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.move-chip { background: var(--coach, #eef); border-radius: 999px; padding: 6px 12px; font-weight: 800; font-size: 0.9rem; }
+@media (max-width: 480px) {
+  .ph-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ph-card { min-width: 0; }
+  .ph-card .ph-name { font-size: 0.95rem; }
+  .ph-card { padding: 10px 8px; }
+  .ph-card .ph-portrait { width: 72px; height: 72px; margin-bottom: 2px; }
+  .ph-card .ph-meta + .ph-meta { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

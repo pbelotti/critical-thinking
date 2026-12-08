@@ -326,6 +326,7 @@ function showHub(kid: Kid) {
           );
         }),
       ),
+      kids.length > 1 ? h("p", { class: "muted small center-text" }, "🍽️ Dinner-table debate needs 2 players: start it from the home screen.") : null,
       h("h2", { class: "section-title" }, `Badges `, h("span", { class: "muted" }, `${earned}/${p.badges.length}`)),
       h(
         "div",
@@ -633,7 +634,12 @@ function portrait(p: PhilosopherCard, cls = "ph-portrait") {
   return svgEl(portraitSvg(p.look), cls);
 }
 
-async function showPhilosophers(kid: Kid, mode: Mode, state: { era: string; search: string; level: 0 | 1 | 2 | 3 } = { era: "All", search: "", level: 0 }) {
+/** Famous names shown first so the gallery doesn't open on 116 cards. */
+const START_HERE = ["socrates", "plato", "aristotle", "confucius", "laozi", "diogenes", "epicurus", "descartes", "kant", "mill", "nietzsche", "simone_de_beauvoir", "albert_camus", "peter_singer"];
+
+type GalleryState = { era: string; search: string; level: 0 | 1 | 2 | 3; scroll?: number };
+
+async function showPhilosophers(kid: Kid, mode: Mode, state: GalleryState = { era: "⭐ Start here", search: "", level: 0 }) {
   let list: PhilosopherCard[];
   try {
     list = await loadPhilosophers();
@@ -642,24 +648,18 @@ async function showPhilosophers(kid: Kid, mode: Mode, state: { era: string; sear
   }
   const grid = h("div", { class: "ph-grid" });
   const eraChips = h("div", { class: "chips scroll" });
-  const levelChips = h("div", { class: "chips" });
   const search = h("input", { class: "big-input ph-search", type: "search", placeholder: "🔎 Search by name or idea", value: state.search, "aria-label": "Search philosophers" }) as HTMLInputElement;
   const count = h("p", { class: "muted small" });
   const draw = () => {
     eraChips.replaceChildren(
-      ...["All", ...ERAS.filter((e) => list.some((p) => p.era === e))].map((e) =>
+      ...["⭐ Start here", "All", ...ERAS.filter((e) => list.some((p) => p.era === e))].map((e) =>
         h("button", { class: `chip ${state.era === e ? "active" : ""}`, onclick: () => ((state.era = e), sfx.tap(), draw()) }, e),
       ),
-    );
-    levelChips.replaceChildren(
-      h("button", { class: `chip ${state.level === 0 ? "active" : ""}`, onclick: () => ((state.level = 0), sfx.tap(), draw()) }, "Any level"),
-      ...LEVELS.map((l) => h("button", { class: `chip ${state.level === l.level ? "active" : ""}`, onclick: () => ((state.level = l.level), sfx.tap(), draw()) }, `${l.icon} ${l.name}`)),
     );
     const q = state.search.trim().toLowerCase();
     const shown = list.filter(
       (p) =>
-        (state.era === "All" || p.era === state.era) &&
-        (state.level === 0 || p.questions.some((x) => x.level === state.level)) &&
+        (q || state.era === "All" || p.era === state.era || (state.era === "⭐ Start here" && START_HERE.includes(p.id))) &&
         (!q || `${p.name} ${p.idea} ${p.place}`.toLowerCase().includes(q)),
     );
     count.textContent = `${shown.length} philosopher${shown.length === 1 ? "" : "s"}`;
@@ -667,7 +667,7 @@ async function showPhilosophers(kid: Kid, mode: Mode, state: { era: string; sear
       ...shown.map((p) =>
         h(
           "button",
-          { class: "ph-card", onclick: () => (sfx.tap(), showPhilosopher(kid, mode, p, state)) },
+          { class: "ph-card", onclick: () => ((state.scroll = window.scrollY), sfx.tap(), showPhilosopher(kid, mode, p, state)) },
           portrait(p),
           h("strong", { class: "ph-name" }, p.name),
           h("span", { class: "ph-meta" }, p.years),
@@ -691,14 +691,29 @@ async function showPhilosophers(kid: Kid, mode: Mode, state: { era: string; sear
       h("p", { class: "muted center-text" }, "They'll defend their big idea. Your job: find the hole in it!"),
       search,
       eraChips,
-      levelChips,
+      h(
+        "button",
+        {
+          class: "dice-btn",
+          style: `--c:${MODE_THEME.philosopher_arena.color}`,
+          onclick: (e: Event) => {
+            const p = list[Math.floor(Math.random() * list.length)];
+            (e.currentTarget as HTMLElement).classList.add("roll");
+            sfx.tap();
+            setTimeout(() => showPhilosopher(kid, mode, p, state), 450);
+          },
+        },
+        h("span", { class: "dice" }, "🎲"),
+        " Surprise me!",
+      ),
       count,
       grid,
     ),
   );
+  if (state.scroll) window.scrollTo(0, state.scroll);
 }
 
-function showPhilosopher(kid: Kid, mode: Mode, p: PhilosopherCard, back: { era: string; search: string; level: 0 | 1 | 2 | 3 }) {
+function showPhilosopher(kid: Kid, mode: Mode, p: PhilosopherCard, back: GalleryState) {
   const available = LEVELS.filter((l) => p.questions.some((q) => q.level === l.level));
   let level: 1 | 2 | 3 = back.level && available.some((l) => l.level === back.level) ? (back.level as 1 | 2 | 3) : (available[0]?.level ?? 1);
   const tabs = h("div", { class: "seg level-tabs", role: "tablist" });
@@ -732,14 +747,14 @@ function showPhilosopher(kid: Kid, mode: Mode, p: PhilosopherCard, back: { era: 
     h("label", { class: "label" }, `💭 Ask ${p.name} your own question`),
     h("p", { class: "voice-hint" }, `${p.name.split(" ").pop()} will answer the way their ideas point, and defend it.`),
     own,
-    h("button", { class: "btn primary", type: "submit", style: "--btn:#4338ca" }, "Debate this question"),
+    h("button", { class: "btn primary", type: "submit", style: `--btn:${MODE_THEME.philosopher_arena.color}` }, "Debate this question"),
   );
   ownForm.addEventListener("submit", (e) => {
     e.preventDefault();
     if (own.value.trim().length < 5) return toast("Type your question first.");
     startPhilosopher(kid, mode, p, { question: own.value.trim(), level });
   });
-  const hear = h("button", { class: "btn preview-btn", type: "button", style: "--c:#4338ca" }, "▶ Hear my voice") as HTMLButtonElement;
+  const hear = h("button", { class: "btn preview-btn", type: "button", style: `--c:${MODE_THEME.philosopher_arena.color}` }, "▶ Hear my voice") as HTMLButtonElement;
   hear.addEventListener("click", async () => {
     player.unlock();
     player.stop();
@@ -861,7 +876,9 @@ class TugOfWar {
     side.classList.remove("tug-flex");
     void side.offsetWidth;
     side.classList.add("tug-flex");
-    const pop = h("div", { class: `tug-pop ${toLeft ? "left" : "right"}`, style: `--c:${who.color}` }, h("strong", {}, `+${e.points}`), h("span", {}, e.label));
+    // Kids see the XP they earn (points x 5, as in progress.ts); a pull toward the coach just shows the label.
+    const kidPull = !this.single || toLeft;
+    const pop = h("div", { class: `tug-pop ${toLeft ? "left" : "right"}`, style: `--c:${who.color}` }, kidPull ? h("strong", {}, `+${e.points * 5} XP`) : null, h("span", {}, e.label));
     this.pops.append(pop);
     setTimeout(() => pop.remove(), 2600);
     this.caption.textContent = e.comment || this.mood();
@@ -961,9 +978,9 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     return b;
   });
   const typeInput = h("input", { class: "type-input", placeholder: "Type your answer…", maxlength: "500", "aria-label": "Type your answer" }) as HTMLInputElement;
-  const typeForm = h("form", { class: `type-form ${voiceIn ? "hidden" : ""}` }, typeInput, h("button", { class: "btn primary", type: "submit" }, "Send"));
-  const keyboardBtn = h("button", { class: "icon-btn soft", "aria-label": "Type instead", onclick: () => toggleKeyboard() }, "⌨️");
-  const finishBtn = h("button", { class: "icon-btn soft", "aria-label": "Finish and recap", onclick: () => finish() }, "🏁");
+  const typeForm = h("form", { class: `type-form ${voiceIn ? "hidden" : ""}` }, typeInput, h("button", { class: "btn primary", type: "submit", style: `--btn:${t.color}` }, "Send"));
+  const keyboardBtn = h("button", { class: "icon-btn soft captioned", "aria-label": "Type instead", onclick: () => toggleKeyboard() }, h("span", { "aria-hidden": "true" }, "⌨️"), h("small", { "aria-hidden": "true" }, "Type"));
+  const finishBtn = h("button", { class: "icon-btn soft captioned", "aria-label": "Finish and recap", onclick: () => finish() }, h("span", { "aria-hidden": "true" }, "🏁"), h("small", { "aria-hidden": "true" }, "Finish"));
   const dock = h(
     "div",
     { class: "dock" },
@@ -999,7 +1016,8 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     if (!ended && !confirm("Leave this game? You can start a new one anytime.")) return;
     player.stop();
     recorder.cancel();
-    goHome();
+    if (dinner) goHome();
+    else void loadFamily().then(() => showHub(kids.find((k) => k.id === selected[0].id) ?? selected[0]));
   }
 
   function setBusy(v: boolean) {
@@ -1027,6 +1045,7 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     return bubble.querySelector(".text") as HTMLElement;
   }
 
+  const moves = new Map<string, number>();
   function onEvent(e: TurnEvent) {
     switch (e.type) {
       case "kid":
@@ -1043,6 +1062,7 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
         break;
       case "referee":
         tug.call(e);
+        if (!dinner && e.delta > 0 && e.label) moves.set(e.label, (moves.get(e.label) ?? 0) + 1);
         break;
       case "paused":
         currentBubble = addBubble("coach", e.text);
@@ -1060,7 +1080,7 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
         if (e.ended) {
           ended = true;
           dock.replaceChildren(
-            h("button", { class: "btn primary big glow", onclick: () => (player.stop(), showEnd(session, selected, mode, persona, tug.value, before)) }, "🏆 See your results"),
+            h("button", { class: "btn primary big glow", onclick: () => (player.stop(), showEnd(session, selected, mode, persona, tug.value, before, moves)) }, "🏆 See your results"),
           );
         }
         break;
@@ -1141,7 +1161,7 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
 }
 
 // ---------- recap ----------
-async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: Persona, rope: number, before: Map<number, Progress>) {
+async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: Persona, rope: number, before: Map<number, Progress>, moves = new Map<string, number>()) {
   player.stop();
   const dinner = selected.length > 1;
   type Score = { name: string; total: number; reasons: number; evidence: number; responded: number; steelman: number; praise: string };
@@ -1162,8 +1182,8 @@ async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: P
     title = rope > 15 ? `${left.name} wins the rope!` : rope < -15 ? `${right.name} wins the rope!` : "It's a tie! Great debate!";
     stars = 3;
   } else {
-    stars = rope >= 60 ? 3 : rope >= 20 ? 2 : 1;
-    title = rope >= 60 ? "Total victory!" : rope >= 20 ? `You beat ${persona.name}!` : rope > -20 ? "Super close match!" : "Good fight! Rematch?";
+    stars = rope >= 40 ? 3 : rope > -20 ? 2 : 1;
+    title = rope >= 60 ? "Total victory!" : rope >= 20 ? `You out-argued ${persona.name}!` : rope > -20 ? `Super close match with ${persona.name}!` : "Good fight! Rematch?";
   }
 
   const kidRows = selected.map((k, i) => {
@@ -1190,10 +1210,22 @@ async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: P
     app,
     screen(
       "recap",
-      h("div", { class: "trophy pop-in", "aria-hidden": "true" }, rope >= 20 || dinner ? "🏆" : "🌟"),
+      h(
+        "div",
+        { class: "trophy-row" },
+        persona.id === "philosopher" ? svgEl(coachSvg(session, persona), "recap-portrait") : null,
+        h("div", { class: "trophy pop-in", "aria-hidden": "true" }, stars >= 2 || dinner ? "🏆" : "🌟"),
+      ),
       h("h1", { class: "hero-title" }, title),
       h("div", { class: "stars", "aria-label": `${stars} of 3 stars` }, ...[0, 1, 2].map((i) => h("span", { class: i < stars ? "on" : "", style: `--i:${i}` }, "★"))),
-      h("p", { class: "muted center-text" }, "Every reason you gave made your brain stronger."),
+      moves.size
+        ? h(
+            "div",
+            { class: "panel best-moves" },
+            h("h2", {}, "⭐ Your best moves"),
+            h("div", { class: "move-chips" }, ...[...moves].sort((a, b) => b[1] - a[1]).map(([label, n]) => h("span", { class: "move-chip" }, n > 1 ? `${label} ×${n}` : label))),
+          )
+        : h("p", { class: "muted center-text" }, "Every reason you gave made your brain stronger."),
       ...kidRows,
       scores
         ? h(
@@ -1208,12 +1240,19 @@ async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: P
       h(
         "div",
         { class: "recap-actions" },
-        h("button", { class: "btn primary big", onclick: () => (sfx.tap(), dinner ? goHome() : loadFamily().then(() => showHub(kids.find((k) => k.id === selected[0].id) ?? selected[0]))) }, dinner ? "Back to start" : "Play again"),
-        h("button", { class: "btn ghost", onclick: () => goHome() }, "Home"),
+        h("button", { class: "btn primary big", onclick: () => (sfx.tap(), playAgain()) }, "Play again"),
+        h("button", { class: "btn ghost", onclick: () => (sfx.tap(), dinner ? goHome() : loadFamily().then(() => showHub(kids.find((k) => k.id === selected[0].id) ?? selected[0]))) }, dinner ? "Home" : "Pick another game"),
       ),
     ),
   );
-  void mode;
+  function playAgain() {
+    if (dinner) return showDinnerPick();
+    void loadFamily().then(() => {
+      const kid = kids.find((k) => k.id === selected[0].id) ?? selected[0];
+      if (mode.id === "philosopher_arena") void showPhilosophers(kid, mode);
+      else showPersonas([kid], mode);
+    });
+  }
   sfx.win();
   confetti();
   if (anyNewBadge) setTimeout(() => sfx.badge(), 900);
