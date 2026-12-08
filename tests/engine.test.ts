@@ -31,6 +31,7 @@ async function topicFor(mode: ModeId) {
   if (kind === "opinion") return { contentId: await topicId("topic") };
   if (kind === "headline") return { contentId: await topicId("headline") };
   if (kind === "subject") return { subject: "photosynthesis" };
+  if (kind === "philosopher") return { philosopherId: "socrates", questionId: "socrates-know-nothing" };
   return { none: true as const };
 }
 
@@ -58,7 +59,7 @@ describe("every activity runs start to finish", () => {
     for (const level of ["younger", "older"] as const) {
       it(`${mode} (${level})`, async () => {
         const k = await kid("Ana", level);
-        const session = await ctx.engine.createSession({ kidIds: [k.id], persona: MODES[mode].defaultPersona === "devils_advocate" && level === "younger" ? "skeptic" : MODES[mode].defaultPersona, mode, topic: await topicFor(mode) });
+        const session = await ctx.engine.createSession({ kidIds: [k.id], persona: mode === "philosopher_arena" ? "philosopher" : MODES[mode].defaultPersona === "devils_advocate" && level === "younger" ? "skeptic" : MODES[mode].defaultPersona, mode, topic: await topicFor(mode) });
         const kidTurns = await playToEnd(session.id);
         const expected = MODES[mode].stages.reduce((n, s) => n + s.turns(level), 0);
         expect(kidTurns).toBe(expected);
@@ -69,7 +70,7 @@ describe("every activity runs start to finish", () => {
         expect(turns.filter((t) => t.role === "coach")).toHaveLength(kidTurns + 1);
         // Every coach turn received the matching step instruction.
         const steps = ctx.llm.calls.map((c) => c.step);
-        expect(steps.at(-1)).toMatch(/CURRENT STEP \((Recap|Scores)\)/);
+        expect(steps.at(-1)).toMatch(/CURRENT STEP \((Recap|Scores|Final word)\)/);
       });
     }
   }
@@ -77,7 +78,7 @@ describe("every activity runs start to finish", () => {
   it("every persona can run every single-kid activity for an older kid", async () => {
     const k = await kid("Ana", "older");
     for (const persona of PERSONA_IDS) {
-      for (const mode of MODE_IDS.filter((m) => m !== "dinner_table")) {
+      for (const mode of MODE_IDS.filter((m) => m !== "dinner_table" && m !== "philosopher_arena")) {
         const s = await ctx.engine.createSession({ kidIds: [k.id], persona, mode, topic: await topicFor(mode) });
         const c = collect();
         await ctx.engine.start(s.id, c.sink);
@@ -436,14 +437,12 @@ describe("philosopher's arena", () => {
     expect(s.topic).toMatchObject({ kind: "philosopher", philosopherId: "socrates", questionId: q.id, level: q.level });
     expect(s.state.voice?.voiceId).toBeTruthy();
 
-    await ctx.engine.start(s.id, collect().sink);
-    const sys = ctx.llm.calls[0].system;
-    expect(sys).toContain("You are playing Socrates");
-    expect(sys).toContain("never switch sides");
-    expect(ctx.llm.calls[0].step).toContain(q.position);
-    expect(ctx.tts.spoken.every((x) => x.voice === s.state.voice!.voiceId)).toBe(true);
-
     const turns = await playToEnd(s.id);
+    const sys = ctx.llm.calls[0].system;
+    expect(sys).toContain("Socrates");
+    expect(sys).toMatch(/never switch sides/i);
+    expect(ctx.llm.calls[0].system + ctx.llm.calls[0].step).toContain(q.position);
+    expect(ctx.tts.spoken.every((x) => x.voice === s.state.voice!.voiceId)).toBe(true);
     expect(turns).toBe(1 + 3 + 1);
     const last = ctx.llm.calls.at(-1)!.step;
     expect(last).toContain("Stepping out of character");

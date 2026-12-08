@@ -181,7 +181,7 @@ describe("philosopher content", async () => {
         expect(qids.has(q.id), q.id).toBe(false);
         qids.add(q.id);
         expect([1, 2, 3]).toContain(q.level);
-        expect(q.question.trim().endsWith("?"), q.id).toBe(true);
+        expect(q.question.trim(), q.id).toMatch(/\?["'”’]?$/);
         for (const f of [q.position, q.argument, q.objection]) expect(f.length, q.id).toBeGreaterThan(10);
       }
     }
