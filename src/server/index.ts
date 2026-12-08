@@ -4,6 +4,7 @@ import { createDb, migrate } from "./db.js";
 import { createLlm } from "./providers/llm.js";
 import { createStt, createTts } from "./providers/speech.js";
 import { Store } from "./store.js";
+import { fetchAccountVoices, VoiceCatalog } from "./coach/voices.js";
 
 async function main() {
   const cfg = loadConfig();
@@ -20,7 +21,16 @@ async function main() {
   const llm = createLlm(cfg);
   const stt = createStt(cfg);
   const tts = createTts(cfg);
-  const { app } = await buildApp({ cfg, store, llm, stt, tts, logger: true });
+  const voices = new VoiceCatalog();
+  const { app } = await buildApp({ cfg, store, llm, stt, tts, logger: true, voices });
+  if (tts?.name === "elevenlabs" && cfg.elevenLabsApiKey) {
+    fetchAccountVoices(cfg.elevenLabsApiKey)
+      .then((list) => {
+        voices.setVoices(list);
+        app.log.info({ count: list.length, source: voices.source, accents: voices.accents().map((a) => a.id) }, "voice catalog loaded");
+      })
+      .catch((err) => app.log.warn({ err: String(err) }, "using built-in voice list"));
+  }
   app.log.info(
     { llm: llm.name, stt: stt?.name ?? "off", tts: tts?.name ?? "off", problems },
     "critical-thinking coach starting",

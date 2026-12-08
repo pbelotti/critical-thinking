@@ -387,3 +387,40 @@ describe("kid progress", () => {
     expect(earned).toEqual(expect.arrayContaining(["first", "open", "rope"]));
   });
 });
+
+describe("coach voice choices", () => {
+  it("uses the chosen voice and teen style, and remembers them on the session", async () => {
+    const k = await kid("Ana", "older");
+    const s = await ctx.engine.createSession({
+      kidIds: [k.id],
+      persona: "detective",
+      mode: "opinion_defense",
+      topic: { contentId: await topicId("topic") },
+      voice: { accent: "american", gender: "female", age: "teen" },
+    });
+    expect(s.state.voice?.age).toBe("teen");
+    const chosen = s.state.voice!.voiceId;
+    const premade = (await import("../src/server/coach/voices.js")).PREMADE_VOICES.find((v) => v.id === chosen)!;
+    expect(premade).toMatchObject({ accent: "american", gender: "female", age: "young" });
+
+    const c = collect();
+    await ctx.engine.start(s.id, c.sink);
+    expect(ctx.llm.calls[0].system).toContain("teenage version");
+    expect(ctx.tts.spoken.length).toBeGreaterThan(0);
+    expect(ctx.tts.spoken.every((x) => x.voice === chosen)).toBe(true);
+  });
+
+  it("adult voices keep the normal style and add accent flavor", async () => {
+    const k = await kid("Leo", "younger");
+    const s = await ctx.engine.createSession({
+      kidIds: [k.id],
+      persona: "skeptic",
+      mode: "opinion_defense",
+      topic: { contentId: await topicId("topic") },
+      voice: { accent: "british", gender: "male", age: "adult" },
+    });
+    await ctx.engine.start(s.id, collect().sink);
+    expect(ctx.llm.calls[0].system).not.toContain("teenage version");
+    expect(ctx.llm.calls[0].system).toContain("British accent");
+  });
+});

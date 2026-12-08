@@ -4,6 +4,7 @@ import { Player, Recorder } from "./audio";
 import { renderParent } from "./parent";
 import { h, render, toast } from "./dom";
 import { buzz, confetti, isMuted, setMuted, sfx } from "./fx";
+import { gameArt, personaArt, svgEl } from "./art";
 
 // ---------- types ----------
 interface Me {
@@ -69,6 +70,17 @@ interface Session {
   topic: { kind: string; text?: string; source?: string; title?: string; sides?: [string, string] };
   sides: { kidId: number; side: string }[] | null;
   rope: number;
+  voice: VoicePrefs | null;
+}
+interface VoicePrefs {
+  accent: string;
+  gender: "female" | "male";
+  age: "adult" | "teen";
+}
+interface VoiceCatalog {
+  accents: { id: string; label: string; flag: string }[];
+  defaults: Record<string, VoicePrefs>;
+  enabled: boolean;
 }
 
 // ---------- look & feel ----------
@@ -93,7 +105,7 @@ const player = new Player();
 const recorder = new Recorder();
 
 let me: Me;
-let catalog: { personas: Persona[]; modes: Mode[] };
+let catalog: { personas: Persona[]; modes: Mode[]; voice: VoiceCatalog };
 let kids: Kid[] = [];
 
 // ---------- boot ----------
@@ -178,7 +190,11 @@ function showLock() {
   const form = h(
     "form",
     { class: "lock-card pop-in" },
-    h("div", { class: "lock-faces", "aria-hidden": "true" }, ...["🤔", "🔍", "🕰️", "😈"].map((e, i) => h("span", { style: `--i:${i}` }, e))),
+    h("div", { class: "lock-faces", "aria-hidden": "true" }, ...["skeptic", "detective", "time_traveler", "devils_advocate"].map((id, i) => {
+      const el = svgEl(personaArt(id), "lock-face");
+      el.style.setProperty("--i", String(i));
+      return el;
+    })),
     h("h1", {}, "Think It Through"),
     h("p", { class: "muted" }, "Sharpen your brain against four tricky coaches."),
     input,
@@ -288,7 +304,7 @@ function showHub(kid: Kid) {
           return h(
             "button",
             { class: "game-card", style: `--c:${t.color};--i:${i}`, onclick: () => (sfx.tap(), showPersonas([kid], m)) },
-            h("span", { class: "game-emoji", "aria-hidden": "true" }, m.emoji),
+            svgEl(gameArt(m.id), "game-emoji"),
             h("span", { class: "game-tag" }, t.tag),
             h("strong", { class: "game-name" }, m.name),
             h("span", { class: "game-desc" }, m.description),
@@ -336,49 +352,152 @@ function showDinnerPick() {
 }
 
 // ---------- persona / topic ----------
+const voiceKey = (kidId: number, persona: string) => `ct-voice-${kidId}-${persona}`;
+
+function loadVoice(kidId: number, persona: string): VoicePrefs {
+  const fallback = catalog.voice.defaults[persona] ?? { accent: "american", gender: "female", age: "adult" };
+  try {
+    const saved = JSON.parse(localStorage.getItem(voiceKey(kidId, persona)) ?? "null") as VoicePrefs | null;
+    if (saved && catalog.voice.accents.some((x) => x.id === saved.accent)) return saved;
+  } catch {
+    /* ignore */
+  }
+  return catalog.voice.accents.some((x) => x.id === fallback.accent) ? { ...fallback } : { ...fallback, accent: catalog.voice.accents[0]?.id ?? "american" };
+}
+
 function showPersonas(selected: Kid[], mode: Mode) {
   const allowed = new Set(catalog.personas.map((p) => p.id).filter((id) => selected.every((k) => k.personas.includes(id))));
   const back = () => (mode.kidCount === 2 ? showDinnerPick() : showHub(selected[0]));
-  const pick = (p: Persona) => {
-    if (!allowed.has(p.id)) {
-      buzz(30);
-      return toast("🔒 Locked. Ask a parent to unlock this coach!");
-    }
-    sfx.tap();
-    showTopics(selected, mode, p);
-  };
   const ordered = [...catalog.personas].sort((a, b) => Number(b.id === mode.defaultPersona) - Number(a.id === mode.defaultPersona));
+  const owner = selected[0].id;
+  let chosen = ordered.find((p) => allowed.has(p.id)) ?? ordered[0];
+  let voice = loadVoice(owner, chosen.id);
+
+  const cards = new Map<string, HTMLElement>();
+  const faces = new Map<string, HTMLElement>();
+  const grid = h("div", { class: "persona-grid", role: "radiogroup", "aria-label": "Coach" });
+  ordered.forEach((p, i) => {
+    const t = theme(p.id);
+    const ok = allowed.has(p.id);
+    const face = svgEl(personaArt(p.id), "persona-face");
+    faces.set(p.id, face);
+    const card = h(
+      "button",
+      { class: `persona-card ${ok ? "" : "locked"}`, role: "radio", style: `--c:${t.color};--soft:${t.soft};--i:${i}` },
+      p.id === mode.defaultPersona ? h("span", { class: "sticker" }, "⭐ Best pick") : null,
+      face,
+      h("span", { class: "persona-text" }, h("strong", {}, p.name), h("span", { class: "persona-role" }, t.role), h("span", { class: "persona-tag" }, p.tagline)),
+      ok ? h("span", { class: "pick-dot" }) : h("span", { class: "lock" }, "🔒"),
+    );
+    card.addEventListener("click", () => {
+      if (!ok) {
+        buzz(30);
+        return toast("🔒 Locked. Ask a parent to unlock this coach!");
+      }
+      sfx.tap();
+      chosen = p;
+      voice = loadVoice(owner, p.id);
+      sync();
+    });
+    cards.set(p.id, card);
+    grid.append(card);
+  });
+
+  // ----- voice options -----
+  const seg = (label: string, options: { value: string; text: string }[], get: () => string, set: (v: string) => void) => {
+    const row = h("div", { class: "seg", role: "radiogroup", "aria-label": label });
+    const draw = () =>
+      row.replaceChildren(
+        ...options.map((o) =>
+          h(
+            "button",
+            { class: `seg-btn ${get() === o.value ? "on" : ""}`, role: "radio", "aria-checked": String(get() === o.value), onclick: () => (set(o.value), sfx.tap(), sync()) },
+            o.text,
+          ),
+        ),
+      );
+    return { el: h("div", { class: "voice-row" }, h("span", { class: "voice-label" }, label), row), draw };
+  };
+  const accentSeg = seg("Accent", catalog.voice.accents.map((a) => ({ value: a.id, text: `${a.flag} ${a.label}` })), () => voice.accent, (v) => (voice.accent = v));
+  const genderSeg = seg("Voice", [{ value: "female", text: "👩 Female" }, { value: "male", text: "👨 Male" }], () => voice.gender, (v) => (voice.gender = v as VoicePrefs["gender"]));
+  const ageSeg = seg("Age", [{ value: "adult", text: "🧑 Adult" }, { value: "teen", text: "🎧 Teenager" }], () => voice.age, (v) => (voice.age = v as VoicePrefs["age"]));
+  const ageHint = h("p", { class: "voice-hint" });
+  const previewBtn = h("button", { class: "btn preview-btn", type: "button" }, "▶ Hear it") as HTMLButtonElement;
+  const previewNote = h("span", { class: "voice-hint", "aria-live": "polite" });
+  previewBtn.addEventListener("click", async () => {
+    player.unlock();
+    player.stop();
+    previewBtn.disabled = true;
+    previewBtn.textContent = "… loading";
+    try {
+      const res = await send<{ audio: string | null; voiceName?: string; exact?: boolean }>("POST", "/api/voice-preview", { persona: chosen.id, voice });
+      if (res.audio) player.enqueue(0, res.audio);
+      previewNote.textContent = res.voiceName ? `${res.exact === false ? "Closest match" : "Voice"}: ${res.voiceName}` : "";
+    } catch (err) {
+      handleError(err);
+    } finally {
+      previewBtn.disabled = false;
+      previewBtn.textContent = "▶ Hear it";
+    }
+  });
+  const voicePanel = h(
+    "section",
+    { class: "voice-panel" },
+    h("h2", { class: "voice-title" }, "🎙️ Voice"),
+    catalog.voice.enabled ? accentSeg.el : null,
+    catalog.voice.enabled ? genderSeg.el : null,
+    ageSeg.el,
+    ageHint,
+    catalog.voice.enabled ? h("div", { class: "preview-row" }, previewBtn, previewNote) : null,
+  );
+
+  const go = h("button", { class: "btn primary big sticky-cta" }) as HTMLButtonElement;
+  go.addEventListener("click", () => {
+    localStorage.setItem(voiceKey(owner, chosen.id), JSON.stringify(voice));
+    player.stop();
+    sfx.tap();
+    showTopics(selected, mode, chosen, voice);
+  });
+
+  function sync() {
+    previewNote.textContent = "";
+    for (const [id, card] of cards) {
+      const on = id === chosen.id;
+      card.classList.toggle("chosen", on);
+      card.setAttribute("aria-checked", String(on));
+      faces.get(id)!.innerHTML = personaArt(id, voice.age === "teen" && on);
+    }
+    accentSeg.draw();
+    genderSeg.draw();
+    ageSeg.draw();
+    ageHint.textContent =
+      voice.age === "teen"
+        ? "Teen mode: same tough questions, but more casual, with some teen slang now and then."
+        : "Adult mode: a friendly grown-up coach.";
+    voicePanel.style.setProperty("--c", theme(chosen.id).color);
+    go.style.setProperty("--btn", theme(chosen.id).color);
+    go.textContent = `Play with ${voice.age === "teen" ? "Teen " : ""}${chosen.name.replace(/^The /, "")} →`;
+  }
+  sync();
+
   render(
     app,
     screen(
       "",
       topBar(back, `${mode.emoji} ${mode.name}`),
       h("h1", { class: "hero-title" }, mode.kidCount === 2 ? "Pick your referee" : "Pick your opponent"),
-      h(
-        "div",
-        { class: "persona-grid" },
-        ...ordered.map((p, i) => {
-          const t = theme(p.id);
-          const ok = allowed.has(p.id);
-          return h(
-            "button",
-            { class: `persona-card ${ok ? "" : "locked"}`, style: `--c:${t.color};--soft:${t.soft};--i:${i}`, onclick: () => pick(p) },
-            p.id === mode.defaultPersona ? h("span", { class: "sticker" }, "⭐ Best pick") : null,
-            h("span", { class: "persona-face", "aria-hidden": "true" }, p.emoji),
-            h("span", { class: "persona-text" }, h("strong", {}, p.name), h("span", { class: "persona-role" }, t.role), h("span", { class: "persona-tag" }, p.tagline)),
-            ok ? h("span", { class: "chev" }, "›") : h("span", { class: "lock" }, "🔒"),
-          );
-        }),
-      ),
+      grid,
+      voicePanel,
+      go,
     ),
   );
 }
 
-async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
+async function showTopics(selected: Kid[], mode: Mode, persona: Persona, voice: VoicePrefs) {
   const back = () => showPersonas(selected, mode);
   const kidIds = selected.map((k) => k.id);
   const t = theme(persona.id);
-  if (mode.topicKind === "none") return startSession(selected, mode, persona, {});
+  if (mode.topicKind === "none") return startSession(selected, mode, persona, voice, {});
   if (mode.topicKind === "subject") {
     const input = h("input", { class: "big-input", maxlength: "120", placeholder: "e.g. volcanoes, fractions, the water cycle", "aria-label": "What you learned" }) as HTMLInputElement;
     const ideas = ["Volcanoes", "Photosynthesis", "Fractions", "The water cycle", "Gravity", "Ancient Egypt"];
@@ -393,7 +512,7 @@ async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (input.value.trim().length < 2) return toast("Type what you learned first.");
-      startSession(selected, mode, persona, { subject: input.value.trim() });
+      startSession(selected, mode, persona, voice, { subject: input.value.trim() });
     });
     render(app, screen("", topBar(back, `${mode.emoji} ${mode.name}`), h("h1", { class: "hero-title" }, "Be the teacher"), form));
     return;
@@ -418,7 +537,7 @@ async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
       ...shown.map((c) =>
         h(
           "button",
-          { class: "topic-card", onclick: () => startSession(selected, mode, persona, { contentId: c.id }) },
+          { class: "topic-card", onclick: () => startSession(selected, mode, persona, voice, { contentId: c.id }) },
           h("span", { class: "topic-cat" }, c.category),
           type === "headline" ? h("strong", { class: "headline" }, `“${c.text}”`) : h("strong", {}, c.title ?? ""),
           type === "headline"
@@ -437,13 +556,13 @@ async function showTopics(selected: Kid[], mode: Mode, persona: Persona) {
         const c = cards[Math.floor(Math.random() * cards.length)];
         (e.currentTarget as HTMLElement).classList.add("roll");
         sfx.tap();
-        if (c) setTimeout(() => startSession(selected, mode, persona, { contentId: c.id }), 450);
+        if (c) setTimeout(() => startSession(selected, mode, persona, voice, { contentId: c.id }), 450);
       },
     },
     h("span", { class: "dice" }, "🎲"),
     " Surprise me!",
   );
-  const suggest = type === "topic" ? h("button", { class: "btn ghost", onclick: () => showSuggest(selected[0], () => showTopics(selected, mode, persona)) }, "💡 Suggest a question") : null;
+  const suggest = type === "topic" ? h("button", { class: "btn ghost", onclick: () => showSuggest(selected[0], () => showTopics(selected, mode, persona, voice)) }, "💡 Suggest a question") : null;
   draw();
   render(
     app,
@@ -469,13 +588,14 @@ function showSuggest(kid: Kid, back: () => void) {
   render(app, screen("", topBar(back), h("h1", { class: "hero-title" }, "Suggest a question"), form));
 }
 
-async function startSession(selected: Kid[], mode: Mode, persona: Persona, topic: { contentId?: number; subject?: string }) {
+async function startSession(selected: Kid[], mode: Mode, persona: Persona, voice: VoicePrefs, topic: { contentId?: number; subject?: string }) {
   player.unlock();
   try {
     const session = await send<Session>("POST", "/api/sessions", {
       kidIds: selected.map((k) => k.id),
       persona: persona.id,
       mode: mode.id,
+      voice,
       ...topic,
     });
     showSession(session, selected, mode, persona);
@@ -584,13 +704,13 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     { name: leftKid.name, color: leftKid.color, face: avatar(leftKid, "s") },
     rightKid
       ? { name: rightKid.name, color: rightKid.color, face: avatar(rightKid, "s") }
-      : { name: persona.name.replace(/^The /, ""), color: t.color, face: h("span", { class: "avatar s persona", style: `--kid:${t.color}` }, persona.emoji) },
+      : { name: persona.name.replace(/^The /, ""), color: t.color, face: svgEl(personaArt(persona.id, session.voice?.age === "teen"), "avatar s persona-art") },
     !dinner,
   );
   tug.set(session.rope ?? 0);
 
   // --- coach stage
-  const coachFace = h("div", { class: "coach-face", "data-state": "idle", style: `--c:${t.color};--soft:${t.soft}` }, h("span", { class: "coach-emoji" }, persona.emoji), h("span", { class: "coach-ring" }), h("span", { class: "coach-ring r2" }));
+  const coachFace = h("div", { class: "coach-face", "data-state": "idle", style: `--c:${t.color};--soft:${t.soft}` }, svgEl(personaArt(persona.id, session.voice?.age === "teen"), "coach-emoji"), h("span", { class: "coach-ring" }), h("span", { class: "coach-ring r2" }));
   const coachStatus = h("div", { class: "coach-status", "aria-live": "polite" }, `${persona.name} is getting ready…`);
   const setCoach = (s: CoachState, text?: string) => {
     coachFace.dataset.state = s;

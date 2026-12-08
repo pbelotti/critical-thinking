@@ -9,6 +9,7 @@ import { buildMessages, buildStepInstruction, buildSystemPrompt } from "./prompt
 import { checkContent, checkSafety, PAUSE_FLAGS, PAUSE_MESSAGE, type SafetyResult } from "./safety.js";
 import { applyCall, judgeTurn, MOVE_LABELS, type RefereeMove } from "./referee.js";
 import { SentenceSplitter } from "./sentences.js";
+import { VoiceCatalog, type VoicePrefs } from "./voices.js";
 
 export type TurnEvent =
   | { type: "kid"; text: string; speakerKidId: number }
@@ -46,6 +47,7 @@ export interface EngineDeps {
   tts: TtsProvider | null;
   cfg: Config;
   log: Logger;
+  voices?: VoiceCatalog;
 }
 
 export interface NewSession {
@@ -53,6 +55,7 @@ export interface NewSession {
   persona: PersonaId;
   mode: ModeId;
   topic: { contentId: number } | { subject: string } | { none: true };
+  voice?: VoicePrefs;
 }
 
 const SAFETY_TIMEOUT_MS = 6000;
@@ -132,6 +135,10 @@ export class Engine {
       const order = shuffle(kids);
       const sides = shuffle([topic.sides[0], topic.sides[1]]);
       state.sides = order.map((k, i) => ({ kidId: k.id, side: sides[i] }));
+    }
+    if (input.voice) {
+      const catalog = this.deps.voices ?? new VoiceCatalog();
+      state.voice = { ...input.voice, voiceId: catalog.pick(input.voice, input.persona).id };
     }
     return store.createSession({ kidIds, persona: input.persona, mode: input.mode, topic, state });
   }
@@ -336,7 +343,7 @@ export class Engine {
     const stage = mode.stages[session.state.stageIndex];
     const history = await store.listTurns(session.id);
     const ctx = await this.buildContext(session, kids, history);
-    const system = buildSystemPrompt({ persona: session.persona, mode: session.mode, level, kids: kids.map(toRef) });
+    const system = buildSystemPrompt({ persona: session.persona, mode: session.mode, level, kids: kids.map(toRef), voice: session.state.voice });
     const step = buildStepInstruction(session.mode, session.state.stageIndex, ctx);
     const names = new Map(kids.map((k) => [k.id, k.name]));
     const messages = buildMessages(
@@ -352,7 +359,7 @@ export class Engine {
     const speak = (sentence: string) => {
       if (!tts || !sentence.trim()) return;
       const mySeq = seq++;
-      const audio = tts.synthesize(sentence, session.persona).catch((err) => {
+      const audio = tts.synthesize(sentence, session.state.voice?.voiceId ?? session.persona).catch((err) => {
         log.warn({ err: String(err) }, "tts failed");
         return null;
       });

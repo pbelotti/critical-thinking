@@ -106,3 +106,39 @@ describe("prompts", () => {
     expect(msgs[2]).toEqual({ role: "user", content: "[Ana]: Hi" });
   });
 });
+
+describe("voice catalog", async () => {
+  const { VoiceCatalog, parseVoiceList, PREMADE_VOICES } = await import("../src/server/coach/voices.js");
+
+  it("parses ElevenLabs voice labels and skips unusable voices", () => {
+    const list = parseVoiceList({
+      voices: [
+        { voice_id: "aaaaaaaaaaaaaaaaaaaa", name: "A", labels: { accent: "British", gender: "female", age: "young" } },
+        { voice_id: "bbbbbbbbbbbbbbbbbbbb", name: "B", labels: { accent: "swedish", gender: "female" } },
+        { voice_id: "cccccccccccccccccccc", name: "C", labels: { accent: "american", gender: "neutral" } },
+        { voice_id: "dddddddddddddddddddd", name: "D", labels: { accent: "en-au", gender: "male", age: "middle aged" } },
+      ],
+    });
+    expect(list.map((v) => [v.name, v.accent, v.gender, v.age])).toEqual([
+      ["A", "british", "female", "young"],
+      ["D", "australian", "male", "middle_aged"],
+    ]);
+  });
+
+  it("matches gender first, then accent, then age", () => {
+    const c = new VoiceCatalog();
+    expect(c.pick({ accent: "american", gender: "male", age: "teen" }, "skeptic")).toMatchObject({ gender: "male", accent: "american", age: "young" });
+    expect(c.pick({ accent: "british", gender: "male", age: "adult" }, "skeptic")).toMatchObject({ gender: "male", accent: "british", age: "middle_aged" });
+    // No Australian female in the built-in list: keep female, change accent.
+    expect(c.pick({ accent: "australian", gender: "female", age: "adult" }, "skeptic").gender).toBe("female");
+    expect(c.exact({ accent: "australian", gender: "female", age: "adult" })).toBe(false);
+    expect(c.accents().map((a) => a.id)).toEqual(["american", "british", "australian"]);
+    expect(PREMADE_VOICES.length).toBeGreaterThan(10);
+  });
+
+  it("gives different coaches different voices when several match", () => {
+    const c = new VoiceCatalog();
+    const ids = new Set(["skeptic", "detective", "time_traveler", "devils_advocate"].map((p) => c.pick({ accent: "american", gender: "male", age: "adult" }, p).id));
+    expect(ids.size).toBeGreaterThan(1);
+  });
+});

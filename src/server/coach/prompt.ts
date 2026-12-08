@@ -30,7 +30,18 @@ export interface PromptInput {
   mode: ModeId;
   level: Level;
   kids: KidRef[];
+  voice?: { accent: string; age: "adult" | "teen" };
 }
+
+const ACCENT_FLAVOR: Record<string, string> = {
+  british: "You speak with a British accent; the occasional British word or phrase (\"brilliant\", \"fair enough\") is welcome.",
+  australian: "You speak with an Australian accent; the occasional friendly Aussie word (\"mate\", \"no worries\") is welcome.",
+  irish: "You speak with an Irish accent; the occasional friendly Irish phrase (\"grand\", \"sure look\") is welcome.",
+  scottish: "You speak with a Scottish accent; the occasional friendly Scottish word (\"wee\", \"aye\") is welcome.",
+  indian: "You speak with an Indian English accent; keep vocabulary natural and friendly.",
+};
+
+export const TEEN_STYLE = `VOICE STYLE: You are a teenage version of this character, about 16 years old. Keep exactly the same depth and rigor of questioning and the same rules, but talk the way a friendly older teen talks: casual, contractions, short punchy sentences, relaxed openers like "okay but", "wait," or "real talk". Now and then (about once every two or three replies, never more than one per reply) use a bit of current, clean teen slang such as "lowkey", "no cap", "fair", "that's valid", "bet", "it's giving", "vibe check" or "W take". Slang must never be crude, mean, romantic or sarcastic toward the kid, never replace a real question or reason, and never be overdone. If your persona comes from another time, you have picked up modern teen slang since arriving and are proud of it.`;
 
 /** The stable part of the system prompt (cacheable across turns). */
 export function buildSystemPrompt(input: PromptInput): string {
@@ -51,6 +62,8 @@ export function buildSystemPrompt(input: PromptInput): string {
     LEVEL_GUIDE[input.level],
     who,
     "",
+    ...(input.voice?.age === "teen" ? [TEEN_STYLE] : []),
+    ...(input.voice && ACCENT_FLAVOR[input.voice.accent] ? [ACCENT_FLAVOR[input.voice.accent]] : []),
     "Each turn you will receive a CURRENT STEP instruction from the app. Follow it exactly; it tells you which part of the activity you are in.",
   ].join("\n");
 }

@@ -39,6 +39,8 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 **Game layer:**
 - **Referee tug-of-war:** an independent referee (a separate small model call, not the coach) judges each exchange and pulls the rope toward the kid for good thinking moves (a reason, evidence, a fair version of the other side, changing their mind for a good reason, spotting a trick) or toward the coach when the kid dodges. In dinner-table mode the rope is kid against kid. It only shows progress and has no effect on the conversation. Parents see every call in the transcript.
 - **XP, levels, streaks and 12 badges** per kid, worked out from session history. The recap shows stars, XP earned, level-ups and new badges, with confetti.
+- **Custom characters:** each coach and game has its own illustration (vector art in `web/src/art.ts`, no image files).
+- **Coach voice picker:** kids choose an accent, a female or male voice, and Adult or Teenager. Teen coaches ask the same questions but talk more casually, with clean teen slang now and then. The server reads the ElevenLabs account's voice list at startup and matches voices by their labels; if that fails it uses a built-in list of ElevenLabs premade voices. A "Hear it" button plays a short sample.
 - A mobile-first design with a big mic button, an animated coach, sound effects (mute toggle) and support for reduced motion.
 
 ## How a turn works

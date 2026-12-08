@@ -99,9 +99,20 @@ try {
   check(await page.locator(".persona-card", { hasText: "The Devil's Advocate" }).evaluate((el) => el.classList.contains("locked")), "blocked Devil's Advocate shows as locked to the kid");
   await page.screenshot({ path: `${SHOTS}/personas.png` });
   await page.locator(".persona-card", { hasText: "The Skeptic" }).click();
+  await page.getByRole("radio", { name: "🇬🇧 British" }).click();
+  await page.getByRole("radio", { name: "👨 Male" }).click();
+  await page.getByRole("radio", { name: "🎧 Teenager" }).click();
+  check((await page.locator(".persona-card.chosen svg rect").count()) >= 4, "teen coach art shows headphones");
+  await page.getByRole("button", { name: "▶ Hear it" }).click();
+  await page.getByRole("button", { name: "▶ Hear it" }).waitFor();
+  await page.screenshot({ path: `${SHOTS}/voice.png`, fullPage: true });
+  const created = page.waitForRequest((r) => r.url().endsWith("/api/sessions") && r.method() === "POST");
+  await page.getByRole("button", { name: /Play with Teen Skeptic/ }).click();
   await page.locator(".topic-card").first().waitFor();
   await page.screenshot({ path: `${SHOTS}/topics.png` });
   await page.locator(".topic-card").first().click();
+  const body = (await created).postDataJSON();
+  check(JSON.stringify(body.voice) === JSON.stringify({ accent: "british", gender: "male", age: "teen" }), "chosen voice is sent with the new session");
   await page.locator(".bubble.coach").first().waitFor();
   await page.waitForFunction(() => document.querySelector(".stage-label")?.textContent !== "Warming up…");
   check(true, "session starts and the coach speaks first");
@@ -139,6 +150,7 @@ try {
   await page.locator(".player-tile").nth(1).click();
   await page.getByRole("button", { name: "Next →" }).click();
   await page.locator(".persona-card", { hasText: "The Skeptic" }).click();
+  await page.getByRole("button", { name: /Play with/ }).click();
   await page.locator(".topic-card").first().click();
   await page.locator(".side-tag").first().waitFor();
   check((await page.locator("button.mic").count()) === 2, "dinner-table shows a mic per kid");

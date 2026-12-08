@@ -25,6 +25,8 @@ export interface SessionState {
   timeUp?: boolean;
   /** Tug-of-war rope, -100..100. */
   rope?: number;
+  /** Chosen coach voice (accent, gender, adult/teen) and the voice it resolved to. */
+  voice?: { accent: string; gender: "female" | "male"; age: "adult" | "teen"; voiceId: string };
 }
 
 export interface SessionSummary {

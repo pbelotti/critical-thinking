@@ -14,6 +14,7 @@ import { checkContent } from "./coach/safety.js";
 import type { LlmProvider } from "./providers/llm.js";
 import type { SttProvider, TtsProvider } from "./providers/speech.js";
 import { kidProgress } from "./progress.js";
+import { ACCENTS, DEFAULT_VOICE, PREVIEW_LINES, VoiceCatalog } from "./coach/voices.js";
 import type { Store } from "./store.js";
 
 export interface AppDeps {
@@ -24,6 +25,7 @@ export interface AppDeps {
   tts: TtsProvider | null;
   logger?: boolean;
   webDir?: string;
+  voices?: VoiceCatalog;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -48,6 +50,22 @@ const newSessionSchema = z.object({
   mode: z.string().refine(isModeId, "unknown mode"),
   contentId: z.number().int().positive().optional(),
   subject: z.string().max(200).optional(),
+  voice: z
+    .object({
+      accent: z.string().refine((a) => ACCENTS.some((x) => x.id === a), "unknown accent"),
+      gender: z.enum(["female", "male"]),
+      age: z.enum(["adult", "teen"]),
+    })
+    .optional(),
+});
+
+const previewSchema = z.object({
+  persona: z.string().refine(isPersonaId, "unknown persona"),
+  voice: z.object({
+    accent: z.string().refine((a) => ACCENTS.some((x) => x.id === a), "unknown accent"),
+    gender: z.enum(["female", "male"]),
+    age: z.enum(["adult", "teen"]),
+  }),
 });
 
 const textTurnSchema = z.object({
@@ -86,7 +104,10 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
     bodyLimit: 15 * 1024 * 1024,
     trustProxy: true,
   });
-  const engine = new Engine({ store, llm, tts, cfg, log: app.log });
+  const voices = deps.voices ?? new VoiceCatalog();
+  const engine = new Engine({ store, llm, tts, cfg, log: app.log, voices });
+  const previewLimiter = new RateLimiter(30, 10 * 60_000);
+  const previewCache = new Map<string, string>();
   const loginLimiter = new RateLimiter(10, 15 * 60_000);
   const turnLimiter = new RateLimiter(40, 5 * 60_000);
   const sessionLimiter = new RateLimiter(20, 60 * 60_000);
@@ -160,6 +181,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
         const m = MODES[id];
         return { id, name: m.name, emoji: m.emoji, description: m.description, topicKind: m.topicKind, kidCount: m.kidCount, defaultPersona: m.defaultPersona };
       }),
+      voice: { accents: voices.accents(), defaults: DEFAULT_VOICE, enabled: !!tts },
     }));
 
     r.get("/api/kids", async () => {
@@ -188,6 +210,28 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
 
     r.get("/api/kids/:id/progress", async (req) => kidProgress(store.db, idParam(req), store.timeZone));
 
+    r.post("/api/voice-preview", async (req) => {
+      if (!previewLimiter.allow(`preview:${req.ip}`)) throw new EngineError(429, "Let's save the voices for the real game!");
+      const body = previewSchema.parse(req.body);
+      if (!tts) return { audio: null };
+      const persona = body.persona as keyof typeof PREVIEW_LINES;
+      const voice = voices.pick(body.voice, persona);
+      const text = PREVIEW_LINES[persona][body.voice.age];
+      const key = `${voice.id}|${persona}|${body.voice.age}`;
+      let audio = previewCache.get(key);
+      if (!audio) {
+        try {
+          audio = (await tts.synthesize(text, voice.id)).toString("base64");
+        } catch (err) {
+          req.log.warn({ err: String(err) }, "voice preview failed");
+          throw new EngineError(502, "Couldn't play that voice right now.");
+        }
+        if (previewCache.size > 80) previewCache.delete(previewCache.keys().next().value!);
+        previewCache.set(key, audio);
+      }
+      return { audio, voiceName: voice.name, exact: voices.exact(body.voice) };
+    });
+
     r.post("/api/suggestions", async (req, reply) => {
       const body = suggestionSchema.parse(req.body);
       const [kid] = await store.getKids([body.kidId]);
@@ -215,6 +259,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
         persona: body.persona as never,
         mode: body.mode as never,
         topic,
+        voice: body.voice,
       });
       return publicSession(session);
     });
@@ -372,7 +417,7 @@ function publicSession(s: {
   persona: string;
   mode: string;
   topic: Parameters<typeof topicTitle>[0];
-  state: { sides?: { kidId: number; side: string }[]; rope?: number };
+  state: { sides?: { kidId: number; side: string }[]; rope?: number; voice?: { accent: string; gender: string; age: string } };
   startedAt: Date;
   endedAt: Date | null;
 }) {
@@ -391,6 +436,7 @@ function publicSession(s: {
     title: topicTitle(s.topic),
     sides: s.state.sides ?? null,
     rope: s.state.rope ?? 0,
+    voice: s.state.voice ? { accent: s.state.voice.accent, gender: s.state.voice.gender, age: s.state.voice.age } : null,
     startedAt: s.startedAt,
     endedAt: s.endedAt,
   };

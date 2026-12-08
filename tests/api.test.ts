@@ -145,3 +145,31 @@ describe("content management", () => {
     expect(await ctx.store.getContent(starter.id)).not.toBeNull();
   });
 });
+
+describe("voice options", () => {
+  it("lists accents, previews a voice and accepts a voice choice", async () => {
+    const cookie = await login();
+    const catalog = (await ctx.app.inject({ method: "GET", url: "/api/catalog", headers: { cookie } })).json();
+    expect(catalog.voice.accents.map((a: { id: string }) => a.id)).toContain("british");
+    expect(catalog.voice.defaults.skeptic).toEqual({ accent: "american", gender: "female", age: "adult" });
+
+    const preview = await ctx.app.inject({ method: "POST", url: "/api/voice-preview", headers: { cookie }, payload: { persona: "skeptic", voice: { accent: "british", gender: "male", age: "teen" } } });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json().audio).toBeTruthy();
+    expect(ctx.tts.spoken.at(-1)!.text).toContain("real talk");
+
+    const bad = await ctx.app.inject({ method: "POST", url: "/api/voice-preview", headers: { cookie }, payload: { persona: "skeptic", voice: { accent: "martian", gender: "male", age: "teen" } } });
+    expect(bad.statusCode).toBe(400);
+
+    const pcookie = await parentLogin(cookie);
+    const kid = (await ctx.app.inject({ method: "POST", url: "/api/parent/kids", headers: { cookie: pcookie }, payload: { name: "Ana", level: "older" } })).json();
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      headers: { cookie },
+      payload: { kidIds: [kid.id], persona: "detective", mode: "spot_trick", voice: { accent: "british", gender: "female", age: "teen" } },
+    });
+    expect(created.statusCode).toBe(200);
+    expect(created.json().voice).toEqual({ accent: "british", gender: "female", age: "teen" });
+  });
+});

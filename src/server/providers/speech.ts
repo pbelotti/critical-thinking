@@ -42,7 +42,8 @@ export class ElevenLabsTts implements TtsProvider {
   constructor(private apiKey: string, private model: string, private voices: Record<string, string>) {}
 
   async synthesize(text: string, voiceKey: string): Promise<Buffer> {
-    const voiceId = this.voices[voiceKey] ?? Object.values(this.voices)[0];
+    // voiceKey is a persona id (mapped through config) or a voice id chosen by the kid.
+    const voiceId = this.voices[voiceKey] ?? (/^[A-Za-z0-9]{12,40}$/.test(voiceKey) ? voiceKey : Object.values(this.voices)[0]);
     const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_64`;
     const res = await fetch(url, {
       method: "POST",
