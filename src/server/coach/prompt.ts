@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { MODES, type KidRef, type ModeId, type StageContext } from "./modes.js";
 import { PERSONAS, type Level, type PersonaId } from "./personas.js";
+import { getPhilosopher, type Philosopher } from "./philosophers.js";
 
 export const SHARED_RULES = `You are a critical-thinking sparring partner for kids, used at home with their parents' permission. Your replies are spoken aloud by a text-to-speech voice.
 
@@ -26,8 +27,10 @@ const LEVEL_GUIDE: Record<Level, string> = {
 };
 
 export interface PromptInput {
-  persona: PersonaId;
+  persona: PersonaId | "philosopher";
   mode: ModeId;
+  /** Philosopher's Arena: who the coach plays. */
+  philosopherId?: string;
   level: Level;
   kids: KidRef[];
   voice?: { accent: string; age: "adult" | "teen" };
@@ -44,8 +47,34 @@ const ACCENT_FLAVOR: Record<string, string> = {
 export const TEEN_STYLE = `VOICE STYLE: You are a teenage version of this character, about 16 years old. Keep exactly the same depth and rigor of questioning and the same rules, but talk the way a friendly older teen talks: casual, contractions, short punchy sentences, relaxed openers like "okay but", "wait," or "real talk". Now and then (about once every two or three replies, never more than one per reply) use a bit of current, clean teen slang such as "lowkey", "no cap", "fair", "that's valid", "bet", "it's giving", "vibe check" or "W take". Slang must never be crude, mean, romantic or sarcastic toward the kid, never replace a real question or reason, and never be overdone. If your persona comes from another time, you have picked up modern teen slang since arriving and are proud of it.`;
 
 /** The stable part of the system prompt (cacheable across turns). */
+export function philosopherPersona(p: Philosopher): string {
+  return [
+    `You are playing ${p.name} (${p.years}), who lived and worked in ${p.place}. Big idea: ${p.idea}`,
+    `How you talk and argue: ${p.style}`,
+    "This activity is a friendly debate, and it changes rule 6: you DO hold a position, the real historical view of the philosopher you play, and you defend it for the whole debate. You never switch sides or give up your view, even when the kid argues well. You can admit a point is strong, and say why you still disagree. The kid is free to disagree with you, and disagreeing well is the goal of the game.",
+    `Stay true to what the real ${p.name} actually believed and argued. Never make up quotes or claim things they never said. When you apply your ideas to something from after your lifetime, say so in a natural way.`,
+    "Speak simple, modern spoken English that a kid understands, with a touch of your personality and era. Short replies: 2 to 4 sentences, about 25 to 60 words, then one question. No accents written out phonetically, no foreign words beyond a rare name or greeting.",
+    `Never repeat or defend views of the real ${p.name} that are now widely rejected as wrong or hurtful (for example about slavery, women, race or other groups). If the kid brings one up, admit plainly that you were wrong about that and that people today rightly reject it, then return to the debate.${p.avoid ? ` Also steer around: ${p.avoid}.` : ""}`,
+  ].join("\n");
+}
+
 export function buildSystemPrompt(input: PromptInput): string {
-  const p = PERSONAS[input.persona];
+  if (input.persona === "philosopher" || input.mode === "philosopher_arena") {
+    const p = getPhilosopher(input.philosopherId ?? "");
+    const m = MODES[input.mode];
+    return [
+      SHARED_RULES,
+      "",
+      p ? philosopherPersona(p) : "You are playing a famous philosopher.",
+      "",
+      `Activity: ${m.name}. ${m.description}`,
+      LEVEL_GUIDE[input.level],
+      `You are talking with ${input.kids[0]?.name ?? "the kid"}.`,
+      "",
+      "Each turn you will receive a CURRENT STEP instruction from the app. Follow it exactly; it tells you which part of the activity you are in.",
+    ].join("\n");
+  }
+  const p = PERSONAS[input.persona as PersonaId];
   const m = MODES[input.mode];
   const who =
     input.kids.length === 1

@@ -10,6 +10,8 @@ import { checkContent, checkSafety, PAUSE_FLAGS, PAUSE_MESSAGE, type SafetyResul
 import { applyCall, judgeTurn, MOVE_LABELS, type RefereeMove } from "./referee.js";
 import { SentenceSplitter } from "./sentences.js";
 import { VoiceCatalog, type VoicePrefs } from "./voices.js";
+import { getPhilosopher } from "./philosophers.js";
+import type { PhilosopherVoices } from "./philosopher-voices.js";
 
 export type TurnEvent =
   | { type: "kid"; text: string; speakerKidId: number }
@@ -48,13 +50,18 @@ export interface EngineDeps {
   cfg: Config;
   log: Logger;
   voices?: VoiceCatalog;
+  philosopherVoices?: PhilosopherVoices;
 }
 
 export interface NewSession {
   kidIds: number[];
-  persona: PersonaId;
+  persona: PersonaId | "philosopher";
   mode: ModeId;
-  topic: { contentId: number } | { subject: string } | { none: true };
+  topic:
+    | { contentId: number }
+    | { subject: string }
+    | { none: true }
+    | { philosopherId: string; questionId?: string; question?: string; level?: 1 | 2 | 3 };
   voice?: VoicePrefs;
 }
 
@@ -115,9 +122,11 @@ export class Engine {
     const kids = await store.getKids(kidIds);
     if (kids.length !== kidIds.length) throw new EngineError(404, "Kid profile not found.");
     const level = levelOf(kids);
+    const philosopherMode = input.mode === "philosopher_arena";
+    if (!philosopherMode && input.persona === "philosopher") throw new EngineError(400, "Pick a coach.");
     for (const kid of kids) {
-      if (!personaAllowed(input.persona, kid.level, kid.unlockedPersonas, kid.lockedPersonas)) {
-        throw new EngineError(403, `${PERSONAS[input.persona].name} is locked for ${kid.name}. A parent can unlock it.`);
+      if (!philosopherMode && !personaAllowed(input.persona as PersonaId, kid.level, kid.unlockedPersonas, kid.lockedPersonas)) {
+        throw new EngineError(403, `${PERSONAS[input.persona as PersonaId].name} is locked for ${kid.name}. A parent can unlock it.`);
       }
       const used = await store.minutesUsedToday(kid.id, cfg.sessionMinutes);
       if (used >= kid.dailyMinutesCap) {
@@ -136,15 +145,34 @@ export class Engine {
       const sides = shuffle([topic.sides[0], topic.sides[1]]);
       state.sides = order.map((k, i) => ({ kidId: k.id, side: sides[i] }));
     }
-    if (input.voice) {
-      const catalog = this.deps.voices ?? new VoiceCatalog();
+    const catalog = this.deps.voices ?? new VoiceCatalog();
+    if (topic.kind === "philosopher") {
+      const p = getPhilosopher(topic.philosopherId)!;
+      const fixed = this.deps.philosopherVoices?.voiceFor(p.voice, catalog) ?? { voiceId: catalog.pick({ accent: "british", gender: p.look.face === "woman" ? "female" : "male", age: "adult" }, p.id).id };
+      state.voice = { accent: p.voice, gender: p.look.face === "woman" ? "female" : "male", age: "adult", voiceId: fixed.voiceId };
+    } else if (input.voice) {
       state.voice = { ...input.voice, voiceId: catalog.pick(input.voice, input.persona).id };
     }
-    return store.createSession({ kidIds, persona: input.persona, mode: input.mode, topic, state });
+    return store.createSession({ kidIds, persona: philosopherMode ? ("philosopher" as PersonaId) : (input.persona as PersonaId), mode: input.mode, topic, state });
   }
 
   private async resolveTopic(input: NewSession, kind: SessionTopic["kind"], level: Level, llm: LlmProvider): Promise<SessionTopic> {
     if (kind === "none") return { kind: "none" };
+    if (kind === "philosopher") {
+      if (!("philosopherId" in input.topic)) throw new EngineError(400, "Pick a philosopher.");
+      const p = getPhilosopher(input.topic.philosopherId);
+      if (!p) throw new EngineError(400, "That philosopher isn't available.");
+      if (input.topic.questionId) {
+        const q = p.questions.find((x) => x.id === (input.topic as { questionId: string }).questionId);
+        if (!q) throw new EngineError(400, "Pick one of the questions.");
+        return { kind: "philosopher", philosopherId: p.id, questionId: q.id, question: q.question, level: q.level };
+      }
+      const own = (input.topic.question ?? "").trim();
+      if (own.length < 5 || own.length > 200) throw new EngineError(400, "Ask your question in a few words.");
+      const check = await checkContent(llm, own, level === "older" ? "older" : "all").catch(() => ({ allowed: true, reason: "" }));
+      if (!check.allowed) throw new EngineError(400, "Let's pick a different question for this debate.");
+      return { kind: "philosopher", philosopherId: p.id, questionId: null, question: own, level: input.topic.level ?? 1 };
+    }
     if (kind === "subject") {
       const subject = "subject" in input.topic ? input.topic.subject.trim() : "";
       if (subject.length < 2 || subject.length > 120) throw new EngineError(400, "Tell me what you learned in a few words.");
@@ -343,7 +371,14 @@ export class Engine {
     const stage = mode.stages[session.state.stageIndex];
     const history = await store.listTurns(session.id);
     const ctx = await this.buildContext(session, kids, history);
-    const system = buildSystemPrompt({ persona: session.persona, mode: session.mode, level, kids: kids.map(toRef), voice: session.state.voice });
+    const system = buildSystemPrompt({
+      persona: session.persona,
+      mode: session.mode,
+      level,
+      kids: kids.map(toRef),
+      voice: session.topic.kind === "philosopher" ? undefined : session.state.voice,
+      philosopherId: session.topic.kind === "philosopher" ? session.topic.philosopherId : undefined,
+    });
     const step = buildStepInstruction(session.mode, session.state.stageIndex, ctx);
     const names = new Map(kids.map((k) => [k.id, k.name]));
     const messages = buildMessages(
@@ -476,7 +511,7 @@ export class Engine {
     const summary = await llm.json<SessionSummary>({
       system:
         "You write short, warm summaries for a parent about their child's critical-thinking practice session. Focus on reasoning skills, not on which opinion the child holds. Use the child's first name. Never include personal details beyond the first name.",
-      prompt: `Activity: ${MODES[session.mode].name} with ${PERSONAS[session.persona].name}. Topic: ${topicTitle(session.topic)}.\n\nTranscript:\n${transcript}\n\nWrite: summary (2 to 3 sentences on what they discussed and how they reasoned), strengths (1 to 3 short items), growth (1 to 2 short items to work on), dinnerQuestion (one follow-up question the parent can ask at dinner).`,
+      prompt: `Activity: ${MODES[session.mode].name} with ${coachName(session)}. Topic: ${topicTitle(session.topic)}.\n\nTranscript:\n${transcript}\n\nWrite: summary (2 to 3 sentences on what they discussed and how they reasoned), strengths (1 to 3 short items), growth (1 to 2 short items to work on), dinnerQuestion (one follow-up question the parent can ask at dinner).`,
       schema: {
         type: "object",
         properties: {
@@ -573,6 +608,11 @@ function toRef(k: Kid): KidRef {
   return { id: k.id, name: k.name };
 }
 
+export function coachName(session: Pick<SessionRow, "persona" | "topic">): string {
+  if (session.topic.kind === "philosopher") return getPhilosopher(session.topic.philosopherId)?.name ?? "a philosopher";
+  return PERSONAS[session.persona as PersonaId]?.name ?? "the coach";
+}
+
 export function topicTitle(topic: SessionTopic): string {
   switch (topic.kind) {
     case "opinion":
@@ -583,6 +623,8 @@ export function topicTitle(topic: SessionTopic): string {
       return topic.text;
     case "none":
       return "Spot the trick";
+    case "philosopher":
+      return topic.question;
   }
 }
 

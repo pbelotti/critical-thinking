@@ -5,6 +5,7 @@ import { renderParent } from "./parent";
 import { h, render, toast } from "./dom";
 import { buzz, confetti, isMuted, setMuted, sfx } from "./fx";
 import { gameArt, personaArt, svgEl } from "./art";
+import { portraitSvg, type Look } from "./portrait";
 
 // ---------- types ----------
 interface Me {
@@ -67,10 +68,22 @@ interface Session {
   persona: string;
   mode: string;
   title: string;
-  topic: { kind: string; text?: string; source?: string; title?: string; sides?: [string, string] };
+  topic: { kind: string; text?: string; source?: string; title?: string; sides?: [string, string]; philosopherId?: string; question?: string; level?: number };
   sides: { kidId: number; side: string }[] | null;
   rope: number;
   voice: VoicePrefs | null;
+}
+interface PhilosopherCard {
+  id: string;
+  name: string;
+  years: string;
+  born: number;
+  place: string;
+  era: string;
+  idea: string;
+  fact: string;
+  look: Look;
+  questions: { id: string; level: 1 | 2 | 3; question: string }[];
 }
 interface VoicePrefs {
   accent: string;
@@ -89,6 +102,7 @@ const PERSONA_THEME: Record<string, { color: string; soft: string; role: string 
   detective: { color: "#0891b2", soft: "#e0f7fb", role: "Evidence hunter" },
   time_traveler: { color: "#d97706", soft: "#fff3dc", role: "Visitor from 1825" },
   devils_advocate: { color: "#e11d48", soft: "#ffe4ea", role: "Argues the other side" },
+  philosopher: { color: "#4338ca", soft: "#e0e7ff", role: "Philosopher" },
 };
 const MODE_THEME: Record<string, { color: string; tag: string }> = {
   opinion_defense: { color: "#7c5cff", tag: "Defend it" },
@@ -97,6 +111,7 @@ const MODE_THEME: Record<string, { color: string; tag: string }> = {
   spot_trick: { color: "#db2777", tag: "Catch it" },
   headline_check: { color: "#0891b2", tag: "Check it" },
   dinner_table: { color: "#ea580c", tag: "2 players" },
+  philosopher_arena: { color: "#4338ca", tag: "Debate a legend" },
 };
 const theme = (id: string) => PERSONA_THEME[id] ?? { color: "#7c5cff", soft: "#efeaff", role: "" };
 
@@ -303,7 +318,7 @@ function showHub(kid: Kid) {
           const t = MODE_THEME[m.id] ?? { color: "#7c5cff", tag: "" };
           return h(
             "button",
-            { class: "game-card", style: `--c:${t.color};--i:${i}`, onclick: () => (sfx.tap(), showPersonas([kid], m)) },
+            { class: "game-card", style: `--c:${t.color};--i:${i}`, onclick: () => (sfx.tap(), m.id === "philosopher_arena" ? showPhilosophers(kid, m) : showPersonas([kid], m)) },
             svgEl(gameArt(m.id), "game-emoji"),
             h("span", { class: "game-tag" }, t.tag),
             h("strong", { class: "game-name" }, m.name),
@@ -588,6 +603,198 @@ function showSuggest(kid: Kid, back: () => void) {
   render(app, screen("", topBar(back), h("h1", { class: "hero-title" }, "Suggest a question"), form));
 }
 
+// ---------- philosopher's arena ----------
+let philosophers: PhilosopherCard[] | null = null;
+const LEVELS: { level: 1 | 2 | 3; name: string; icon: string; hint: string }[] = [
+  { level: 1, name: "Starter", icon: "🌱", hint: "Big questions in everyday words" },
+  { level: 2, name: "Thinker", icon: "🌿", hint: "Trickier ideas, more back-and-forth" },
+  { level: 3, name: "Deep dive", icon: "🌳", hint: "Advanced questions for bold thinkers" },
+];
+const ERAS = ["Ancient", "Medieval", "Renaissance", "Enlightenment", "1800s", "1900s", "Today"];
+
+async function loadPhilosophers(): Promise<PhilosopherCard[]> {
+  philosophers ??= await get<PhilosopherCard[]>("/api/philosophers");
+  return philosophers;
+}
+
+function coachSvg(session: Session, persona: Persona): string {
+  if (session.topic.kind === "philosopher") {
+    const p = philosophers?.find((x) => x.id === session.topic.philosopherId);
+    if (p) return portraitSvg(p.look);
+  }
+  return personaArt(persona.id, session.voice?.age === "teen");
+}
+
+function philosopherPersona(p: PhilosopherCard): Persona {
+  return { id: "philosopher", name: p.name, emoji: "🏛️", tagline: p.idea };
+}
+
+function portrait(p: PhilosopherCard, cls = "ph-portrait") {
+  return svgEl(portraitSvg(p.look), cls);
+}
+
+async function showPhilosophers(kid: Kid, mode: Mode, state: { era: string; search: string; level: 0 | 1 | 2 | 3 } = { era: "All", search: "", level: 0 }) {
+  let list: PhilosopherCard[];
+  try {
+    list = await loadPhilosophers();
+  } catch (err) {
+    return handleError(err);
+  }
+  const grid = h("div", { class: "ph-grid" });
+  const eraChips = h("div", { class: "chips scroll" });
+  const levelChips = h("div", { class: "chips" });
+  const search = h("input", { class: "big-input ph-search", type: "search", placeholder: "🔎 Search by name or idea", value: state.search, "aria-label": "Search philosophers" }) as HTMLInputElement;
+  const count = h("p", { class: "muted small" });
+  const draw = () => {
+    eraChips.replaceChildren(
+      ...["All", ...ERAS.filter((e) => list.some((p) => p.era === e))].map((e) =>
+        h("button", { class: `chip ${state.era === e ? "active" : ""}`, onclick: () => ((state.era = e), sfx.tap(), draw()) }, e),
+      ),
+    );
+    levelChips.replaceChildren(
+      h("button", { class: `chip ${state.level === 0 ? "active" : ""}`, onclick: () => ((state.level = 0), sfx.tap(), draw()) }, "Any level"),
+      ...LEVELS.map((l) => h("button", { class: `chip ${state.level === l.level ? "active" : ""}`, onclick: () => ((state.level = l.level), sfx.tap(), draw()) }, `${l.icon} ${l.name}`)),
+    );
+    const q = state.search.trim().toLowerCase();
+    const shown = list.filter(
+      (p) =>
+        (state.era === "All" || p.era === state.era) &&
+        (state.level === 0 || p.questions.some((x) => x.level === state.level)) &&
+        (!q || `${p.name} ${p.idea} ${p.place}`.toLowerCase().includes(q)),
+    );
+    count.textContent = `${shown.length} philosopher${shown.length === 1 ? "" : "s"}`;
+    grid.replaceChildren(
+      ...shown.map((p) =>
+        h(
+          "button",
+          { class: "ph-card", onclick: () => (sfx.tap(), showPhilosopher(kid, mode, p, state)) },
+          portrait(p),
+          h("strong", { class: "ph-name" }, p.name),
+          h("span", { class: "ph-meta" }, p.years),
+          h("span", { class: "ph-meta" }, `📍 ${p.place}`),
+          h("span", { class: "ph-levels", "aria-label": "Levels available" }, ...LEVELS.filter((l) => p.questions.some((x) => x.level === l.level)).map((l) => h("span", {}, l.icon))),
+        ),
+      ),
+    );
+  };
+  search.addEventListener("input", () => {
+    state.search = search.value;
+    draw();
+  });
+  draw();
+  render(
+    app,
+    screen(
+      "",
+      topBar(() => showHub(kid), `${mode.emoji} ${mode.name}`),
+      h("h1", { class: "hero-title" }, "Pick a philosopher"),
+      h("p", { class: "muted center-text" }, "They'll defend their big idea. Your job: find the hole in it!"),
+      search,
+      eraChips,
+      levelChips,
+      count,
+      grid,
+    ),
+  );
+}
+
+function showPhilosopher(kid: Kid, mode: Mode, p: PhilosopherCard, back: { era: string; search: string; level: 0 | 1 | 2 | 3 }) {
+  const available = LEVELS.filter((l) => p.questions.some((q) => q.level === l.level));
+  let level: 1 | 2 | 3 = back.level && available.some((l) => l.level === back.level) ? (back.level as 1 | 2 | 3) : (available[0]?.level ?? 1);
+  const tabs = h("div", { class: "seg level-tabs", role: "tablist" });
+  const list = h("div", { class: "topic-list" });
+  const hint = h("p", { class: "voice-hint" });
+  const persona = philosopherPersona(p);
+  const draw = () => {
+    tabs.replaceChildren(
+      ...available.map((l) =>
+        h("button", { class: `seg-btn ${l.level === level ? "on" : ""}`, role: "tab", "aria-selected": String(l.level === level), onclick: () => ((level = l.level), sfx.tap(), draw()) }, `${l.icon} ${l.name}`),
+      ),
+    );
+    hint.textContent = LEVELS.find((l) => l.level === level)!.hint;
+    list.replaceChildren(
+      ...p.questions
+        .filter((q) => q.level === level)
+        .map((q) =>
+          h(
+            "button",
+            { class: "topic-card", onclick: () => startPhilosopher(kid, mode, p, { questionId: q.id }) },
+            h("span", { class: "topic-cat" }, `${LEVELS[q.level - 1].icon} ${LEVELS[q.level - 1].name}`),
+            h("strong", {}, q.question),
+          ),
+        ),
+    );
+  };
+  const own = h("input", { class: "big-input", maxlength: "200", placeholder: `e.g. Should kids have phones at dinner?`, "aria-label": "Your own question" }) as HTMLInputElement;
+  const ownForm = h(
+    "form",
+    { class: "panel own-q" },
+    h("label", { class: "label" }, `💭 Ask ${p.name} your own question`),
+    h("p", { class: "voice-hint" }, `${p.name.split(" ").pop()} will answer the way their ideas point, and defend it.`),
+    own,
+    h("button", { class: "btn primary", type: "submit", style: "--btn:#4338ca" }, "Debate this question"),
+  );
+  ownForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (own.value.trim().length < 5) return toast("Type your question first.");
+    startPhilosopher(kid, mode, p, { question: own.value.trim(), level });
+  });
+  const hear = h("button", { class: "btn preview-btn", type: "button", style: "--c:#4338ca" }, "▶ Hear my voice") as HTMLButtonElement;
+  hear.addEventListener("click", async () => {
+    player.unlock();
+    player.stop();
+    hear.disabled = true;
+    try {
+      const res = await send<{ audio: string | null }>("POST", `/api/philosophers/${p.id}/preview`);
+      if (res.audio) player.enqueue(0, res.audio);
+      else toast("Voices aren't set up yet.");
+    } catch (err) {
+      handleError(err);
+    } finally {
+      hear.disabled = false;
+    }
+  });
+  draw();
+  render(
+    app,
+    screen(
+      "",
+      topBar(() => (player.stop(), showPhilosophers(kid, mode, back)), `${mode.emoji} ${mode.name}`),
+      h(
+        "section",
+        { class: "ph-hero" },
+        portrait(p, "ph-portrait big"),
+        h(
+          "div",
+          { class: "ph-hero-text" },
+          h("h1", {}, p.name),
+          h("div", { class: "ph-facts" }, h("span", {}, `📅 ${p.years}`), h("span", {}, `📍 ${p.place}`)),
+          h("p", { class: "ph-idea" }, `“${p.idea}”`),
+          h("p", { class: "muted small" }, `Fun fact: ${p.fact}`),
+          me.features.voiceOutput ? hear : null,
+        ),
+      ),
+      h("h2", { class: "section-title" }, "Pick a question"),
+      tabs,
+      hint,
+      list,
+      ownForm,
+    ),
+  );
+  void persona;
+}
+
+async function startPhilosopher(kid: Kid, mode: Mode, p: PhilosopherCard, topic: { questionId?: string; question?: string; level?: 1 | 2 | 3 }) {
+  player.unlock();
+  player.stop();
+  try {
+    const session = await send<Session>("POST", "/api/sessions", { kidIds: [kid.id], persona: "philosopher", mode: mode.id, philosopherId: p.id, ...topic });
+    showSession(session, [kid], mode, philosopherPersona(p));
+  } catch (err) {
+    handleError(err);
+  }
+}
+
 async function startSession(selected: Kid[], mode: Mode, persona: Persona, voice: VoicePrefs, topic: { contentId?: number; subject?: string }) {
   player.unlock();
   try {
@@ -704,13 +911,13 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
     { name: leftKid.name, color: leftKid.color, face: avatar(leftKid, "s") },
     rightKid
       ? { name: rightKid.name, color: rightKid.color, face: avatar(rightKid, "s") }
-      : { name: persona.name.replace(/^The /, ""), color: t.color, face: svgEl(personaArt(persona.id, session.voice?.age === "teen"), "avatar s persona-art") },
+      : { name: persona.id === "philosopher" ? persona.name.split(" ").slice(-1)[0] : persona.name.replace(/^The /, ""), color: t.color, face: svgEl(coachSvg(session, persona), "avatar s persona-art") },
     !dinner,
   );
   tug.set(session.rope ?? 0);
 
   // --- coach stage
-  const coachFace = h("div", { class: "coach-face", "data-state": "idle", style: `--c:${t.color};--soft:${t.soft}` }, svgEl(personaArt(persona.id, session.voice?.age === "teen"), "coach-emoji"), h("span", { class: "coach-ring" }), h("span", { class: "coach-ring r2" }));
+  const coachFace = h("div", { class: "coach-face", "data-state": "idle", style: `--c:${t.color};--soft:${t.soft}` }, svgEl(coachSvg(session, persona), "coach-emoji"), h("span", { class: "coach-ring" }), h("span", { class: "coach-ring r2" }));
   const coachStatus = h("div", { class: "coach-status", "aria-live": "polite" }, `${persona.name} is getting ready…`);
   const setCoach = (s: CoachState, text?: string) => {
     coachFace.dataset.state = s;
@@ -725,6 +932,8 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
   let topicCard: HTMLElement | null = null;
   if (session.topic.kind === "headline") {
     topicCard = h("div", { class: "topic-strip headline" }, h("strong", {}, `“${session.topic.text}”`), h("span", { class: "muted small" }, session.topic.source ?? ""));
+  } else if (session.topic.kind === "philosopher") {
+    topicCard = h("div", { class: "topic-strip" }, h("strong", {}, session.topic.question ?? session.title));
   } else if (session.topic.kind === "opinion" || session.topic.kind === "subject") {
     topicCard = h("div", { class: "topic-strip" }, h("strong", {}, session.topic.kind === "subject" ? `Teaching: ${session.title}` : session.title));
   }

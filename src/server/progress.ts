@@ -33,6 +33,8 @@ interface Row {
   rope: number | null;
   first_kid: number | null;
   kid_turns: number;
+  philosopher_id: string | null;
+  question_level: number | null;
 }
 
 /** Computes XP, level, streak and badges for a kid from their session history. */
@@ -42,6 +44,8 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
             to_char((s.started_at AT TIME ZONE $2)::date, 'YYYY-MM-DD') AS day,
             (s.state_json->>'rope')::int AS rope,
             (s.state_json->'sides'->0->>'kidId')::int AS first_kid,
+            s.topic_json->>'philosopherId' AS philosopher_id,
+            (s.topic_json->>'level')::int AS question_level,
             (SELECT COUNT(*)::int FROM turns t WHERE t.session_id = s.id AND t.role = 'kid' AND t.speaker_kid_id = $1) AS kid_turns
        FROM sessions s
       WHERE $1 = ANY(s.kid_ids)
@@ -76,7 +80,9 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
 
   const count = (move: string) => earnedCalls.filter((c) => c.move === move).length;
   const modes = new Set(played.map((s) => s.mode));
-  const personas = new Set(played.map((s) => s.persona));
+  const personas = new Set(played.map((s) => s.persona).filter((p) => p !== "philosopher"));
+  const philosophers = new Set(finished.map((s) => s.philosopher_id).filter(Boolean));
+  const deepDive = finished.some((s) => s.philosopher_id && (s.question_level ?? 0) >= 3);
   const wonRope = finished.some((s) => {
     const rope = s.rope ?? 0;
     if (s.mode === "dinner_table") return s.first_kid === kidId ? rope >= 50 : rope <= -50;
@@ -94,6 +100,8 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
     { id: "rope", name: "Rope Champion", emoji: "🏆", description: "Win the tug-of-war by a mile", earned: wonRope },
     { id: "explorer", name: "Explorer", emoji: "🧭", description: "Try every activity", earned: MODE_IDS.every((m) => modes.has(m)) },
     { id: "coaches", name: "Met the Crew", emoji: "🎭", description: "Play with 3 different coaches", earned: personas.size >= 3 },
+    { id: "thinkers", name: "Met the Thinkers", emoji: "🏛️", description: "Debate 3 different philosophers", earned: philosophers.size >= 3 },
+    { id: "deep", name: "Deep Diver", emoji: "🌊", description: "Finish a Deep dive question with a philosopher", earned: deepDive },
     { id: "streak3", name: "On Fire", emoji: "🔥", description: "Play 3 days in a row", earned: streak >= 3 },
     { id: "ten", name: "Thinking Habit", emoji: "⭐", description: "Finish 10 sessions", earned: finished.length >= 10 },
   ];

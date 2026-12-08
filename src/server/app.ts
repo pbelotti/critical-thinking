@@ -7,7 +7,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z } from "zod";
 import { clearCookies, hasFamily, hasParent, RateLimiter, safeEqual, setFamily, setParent } from "./auth.js";
 import { configProblems, type Config } from "./config.js";
-import { Engine, EngineError, levelOf, topicTitle, type Sink, type TurnEvent } from "./coach/engine.js";
+import { coachName, Engine, EngineError, levelOf, topicTitle, type Sink, type TurnEvent } from "./coach/engine.js";
 import { MODES, MODE_IDS, isModeId } from "./coach/modes.js";
 import { PERSONAS, PERSONA_IDS, isPersonaId, personaAllowed, personaOverrides } from "./coach/personas.js";
 import { checkContent } from "./coach/safety.js";
@@ -15,6 +15,8 @@ import type { LlmProvider } from "./providers/llm.js";
 import type { SttProvider, TtsProvider } from "./providers/speech.js";
 import { kidProgress } from "./progress.js";
 import { ACCENTS, DEFAULT_VOICE, PREVIEW_LINES, VoiceCatalog } from "./coach/voices.js";
+import { PHILOSOPHERS } from "./coach/philosophers.js";
+import { getArchetype, PhilosopherVoices } from "./coach/philosopher-voices.js";
 import type { Store } from "./store.js";
 
 export interface AppDeps {
@@ -26,6 +28,7 @@ export interface AppDeps {
   logger?: boolean;
   webDir?: string;
   voices?: VoiceCatalog;
+  philosopherVoices?: PhilosopherVoices;
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -46,8 +49,12 @@ const kidSchema = z
 
 const newSessionSchema = z.object({
   kidIds: z.array(z.number().int().positive()).min(1).max(2),
-  persona: z.string().refine(isPersonaId, "unknown persona"),
+  persona: z.string().refine((p) => p === "philosopher" || isPersonaId(p), "unknown persona"),
   mode: z.string().refine(isModeId, "unknown mode"),
+  philosopherId: z.string().max(60).optional(),
+  questionId: z.string().max(80).optional(),
+  question: z.string().max(200).optional(),
+  level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
   contentId: z.number().int().positive().optional(),
   subject: z.string().max(200).optional(),
   voice: z
@@ -105,7 +112,9 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
     trustProxy: true,
   });
   const voices = deps.voices ?? new VoiceCatalog();
-  const engine = new Engine({ store, llm, tts, cfg, log: app.log, voices });
+  const philosopherVoices = deps.philosopherVoices ?? new PhilosopherVoices(store.db, cfg.forceFakeProviders ? undefined : cfg.elevenLabsApiKey);
+  await philosopherVoices.load();
+  const engine = new Engine({ store, llm, tts, cfg, log: app.log, voices, philosopherVoices });
   const previewLimiter = new RateLimiter(30, 10 * 60_000);
   const previewCache = new Map<string, string>();
   const loginLimiter = new RateLimiter(10, 15 * 60_000);
@@ -210,6 +219,43 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
 
     r.get("/api/kids/:id/progress", async (req) => kidProgress(store.db, idParam(req), store.timeZone));
 
+    r.get("/api/philosophers", async () =>
+      PHILOSOPHERS.map((p) => ({
+        id: p.id,
+        name: p.name,
+        years: p.years,
+        born: p.born,
+        place: p.place,
+        era: p.era,
+        idea: p.idea,
+        fact: p.fact,
+        look: p.look,
+        questions: p.questions.map((q) => ({ id: q.id, level: q.level, question: q.question })),
+      })),
+    );
+
+    r.post("/api/philosophers/:id/preview", async (req) => {
+      if (!previewLimiter.allow(`preview:${req.ip}`)) throw new EngineError(429, "Let's save the voices for the real game!");
+      const ph = PHILOSOPHERS.find((x) => x.id === (req.params as { id: string }).id);
+      if (!ph) throw new EngineError(404, "Philosopher not found.");
+      if (!tts) return { audio: null };
+      const { voiceId, designed } = philosopherVoices.voiceFor(ph.voice, voices);
+      const key = `${voiceId}|ph|${ph.id}`;
+      let audio = previewCache.get(key);
+      if (!audio) {
+        const text = `Greetings! I am ${ph.name}. ${ph.idea} Do you dare to debate me?`;
+        try {
+          audio = (await tts.synthesize(text, voiceId)).toString("base64");
+        } catch (err) {
+          req.log.warn({ err: String(err) }, "philosopher preview failed");
+          throw new EngineError(502, "Couldn't play that voice right now.");
+        }
+        if (previewCache.size > 80) previewCache.delete(previewCache.keys().next().value!);
+        previewCache.set(key, audio);
+      }
+      return { audio, designed };
+    });
+
     r.post("/api/voice-preview", async (req) => {
       if (!previewLimiter.allow(`preview:${req.ip}`)) throw new EngineError(429, "Let's save the voices for the real game!");
       const body = previewSchema.parse(req.body);
@@ -253,7 +299,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
     r.post("/api/sessions", async (req) => {
       if (!sessionLimiter.allow(`session:${req.ip}`)) throw new EngineError(429, "That's a lot of sessions! Take a break and try later.");
       const body = newSessionSchema.parse(req.body);
-      const topic = body.contentId ? { contentId: body.contentId } : body.subject !== undefined ? { subject: body.subject } : { none: true as const };
+      const topic = body.philosopherId
+        ? { philosopherId: body.philosopherId, questionId: body.questionId, question: body.question, level: body.level }
+        : body.contentId
+          ? { contentId: body.contentId }
+          : body.subject !== undefined
+            ? { subject: body.subject }
+            : { none: true as const };
       const session = await engine.createSession({
         kidIds: body.kidIds,
         persona: body.persona as never,
@@ -362,6 +414,25 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
 
       p.get("/api/parent/stats", async () => store.latencyStats(7));
 
+      p.get("/api/parent/philosopher-voices", async () => {
+        const used = new Map<string, string[]>();
+        for (const ph of PHILOSOPHERS) used.set(ph.voice, [...(used.get(ph.voice) ?? []), ph.name]);
+        return {
+          status: philosopherVoices.status,
+          voices: philosopherVoices
+            .list()
+            .filter((v) => used.has(v.key))
+            .map((v) => ({ ...v, description: getArchetype(v.key).description, philosophers: used.get(v.key) })),
+        };
+      });
+
+      p.post("/api/parent/philosopher-voices/create", async () => {
+        if (!tts) throw new EngineError(400, "Voice output isn't set up (no ElevenLabs key).");
+        const keys = [...new Set(PHILOSOPHERS.map((ph) => ph.voice))];
+        void philosopherVoices.provision(keys).catch(() => {});
+        return { started: true };
+      });
+
       p.get("/api/parent/content", async () => {
         const rows = await store.listContent({});
         return rows.filter((c) => c.type !== "fallacy");
@@ -434,6 +505,7 @@ function publicSession(s: {
     mode: s.mode,
     topic,
     title: topicTitle(s.topic),
+    coach: coachName(s as never),
     sides: s.state.sides ?? null,
     rope: s.state.rope ?? 0,
     voice: s.state.voice ? { accent: s.state.voice.accent, gender: s.state.voice.gender, age: s.state.voice.age } : null,

@@ -173,3 +173,38 @@ describe("voice options", () => {
     expect(created.json().voice).toEqual({ accent: "british", gender: "female", age: "teen" });
   });
 });
+
+describe("philosopher's arena api", () => {
+  it("lists philosophers without the coach-only notes, previews a voice and starts a debate", async () => {
+    const cookie = await login();
+    const res = await ctx.app.inject({ method: "GET", url: "/api/philosophers", headers: { cookie } });
+    expect(res.statusCode).toBe(200);
+    const list = res.json();
+    expect(list.length).toBeGreaterThan(50);
+    const soc = list.find((p: { id: string }) => p.id === "socrates");
+    expect(soc).toMatchObject({ name: "Socrates", era: "Ancient" });
+    const text = res.body;
+    for (const hidden of ['"position"', '"argument"', '"objection"', '"style"', '"avoid"', '"voice"']) expect(text).not.toContain(hidden);
+
+    const preview = await ctx.app.inject({ method: "POST", url: "/api/philosophers/socrates/preview", headers: { cookie } });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.json()).toMatchObject({ designed: false });
+    expect(ctx.tts.spoken.at(-1)!.text).toContain("I am Socrates");
+    expect((await ctx.app.inject({ method: "POST", url: "/api/philosophers/nobody/preview", headers: { cookie } })).statusCode).toBe(404);
+
+    const pcookie = await parentLogin(cookie);
+    const kid = (await ctx.app.inject({ method: "POST", url: "/api/parent/kids", headers: { cookie: pcookie }, payload: { name: "Ana", level: "younger" } })).json();
+    const created = await ctx.app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      headers: { cookie },
+      payload: { kidIds: [kid.id], persona: "philosopher", mode: "philosopher_arena", philosopherId: "socrates", questionId: soc.questions[0].id },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json()).toMatchObject({ persona: "philosopher", coach: "Socrates" });
+
+    const voices = await ctx.app.inject({ method: "GET", url: "/api/parent/philosopher-voices", headers: { cookie: pcookie } });
+    expect(voices.statusCode).toBe(200);
+    expect(voices.json().voices.find((v: { key: string }) => v.key === "greek_old_m")).toBeTruthy();
+  });
+});

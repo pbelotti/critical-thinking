@@ -424,3 +424,44 @@ describe("coach voice choices", () => {
     expect(ctx.llm.calls[0].system).toContain("British accent");
   });
 });
+
+describe("philosopher's arena", () => {
+  it("plays a classic question with the philosopher's position and fixed voice", async () => {
+    const { getPhilosopher } = await import("../src/server/coach/philosophers.js");
+    const soc = getPhilosopher("socrates")!;
+    const q = soc.questions[0];
+    const k = await kid("Ana", "younger");
+    const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "philosopher", mode: "philosopher_arena", topic: { philosopherId: "socrates", questionId: q.id } });
+    expect(s.persona).toBe("philosopher");
+    expect(s.topic).toMatchObject({ kind: "philosopher", philosopherId: "socrates", questionId: q.id, level: q.level });
+    expect(s.state.voice?.voiceId).toBeTruthy();
+
+    await ctx.engine.start(s.id, collect().sink);
+    const sys = ctx.llm.calls[0].system;
+    expect(sys).toContain("You are playing Socrates");
+    expect(sys).toContain("never switch sides");
+    expect(ctx.llm.calls[0].step).toContain(q.position);
+    expect(ctx.tts.spoken.every((x) => x.voice === s.state.voice!.voiceId)).toBe(true);
+
+    const turns = await playToEnd(s.id);
+    expect(turns).toBe(1 + 3 + 1);
+    const last = ctx.llm.calls.at(-1)!.step;
+    expect(last).toContain("Stepping out of character");
+    const ended = (await ctx.store.getSession(s.id))!;
+    expect(ended.endedAt).not.toBeNull();
+  });
+
+  it("lets the kid bring their own question and checks it", async () => {
+    const k = await kid("Leo", "older");
+    const s = await ctx.engine.createSession({ kidIds: [k.id], persona: "philosopher", mode: "philosopher_arena", topic: { philosopherId: "kant", question: "Should phones be allowed at dinner?", level: 2 } });
+    expect(s.topic).toMatchObject({ kind: "philosopher", questionId: null, question: "Should phones be allowed at dinner?", level: 2 });
+    await ctx.engine.start(s.id, collect().sink);
+    expect(ctx.llm.calls[0].step).toContain("brought their own question");
+    await expect(
+      ctx.engine.createSession({ kidIds: [k.id], persona: "philosopher", mode: "philosopher_arena", topic: { philosopherId: "nobody", questionId: "x" } }),
+    ).rejects.toThrow(/isn't available/);
+    await expect(
+      ctx.engine.createSession({ kidIds: [k.id], persona: "skeptic", mode: "philosopher_arena", topic: { philosopherId: "kant", question: "hi" } }),
+    ).rejects.toThrow(/few words/);
+  });
+});

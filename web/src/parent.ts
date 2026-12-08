@@ -30,6 +30,7 @@ interface SessionItem {
   persona: string;
   mode: string;
   title: string;
+  coach?: string;
   startedAt: string;
   endedAt: string | null;
   summary: Summary | null;
@@ -66,6 +67,7 @@ const MODE_NAMES: Record<string, string> = {
   spot_trick: "🎩 Spot the trick",
   headline_check: "📰 Headline check",
   dinner_table: "🍽️ Dinner-table",
+  philosopher_arena: "🏛️ Philosopher's Arena",
 };
 const PERSONA_NAMES: Record<string, string> = {
   skeptic: "The Skeptic",
@@ -145,7 +147,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
         "div",
         { class: "card" },
         h("h2", {}, s.title),
-        h("p", { class: "muted" }, `${s.kidIds.map(kidName).join(" & ")} · ${MODE_NAMES[s.mode]} · ${PERSONA_NAMES[s.persona]} · ${new Date(s.startedAt).toLocaleString()}`),
+        h("p", { class: "muted" }, `${s.kidIds.map(kidName).join(" & ")} · ${MODE_NAMES[s.mode] ?? s.mode} · ${s.coach ?? PERSONA_NAMES[s.persona]} · ${new Date(s.startedAt).toLocaleString()}`),
         s.summary
           ? h(
               "div",
@@ -168,7 +170,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
           h(
             "div",
             { class: `bubble ${t.role}` },
-            h("span", { class: "speaker" }, t.role === "coach" ? PERSONA_NAMES[s.persona] : kidName(t.speakerKidId)),
+            h("span", { class: "speaker" }, t.role === "coach" ? (s.coach ?? PERSONA_NAMES[s.persona]) : kidName(t.speakerKidId)),
             h("span", { class: "text" }, t.text),
             t.safety && t.safety.flag !== "none" ? h("span", { class: "flag" }, `⚠️ ${t.safety.flag.replace("_", " ")}: ${t.safety.note}`) : null,
             t.referee ? h("span", { class: "muted small" }, `🏳️ Referee: +${t.referee.points} to ${refereeTarget(t.referee.pull)} (${t.referee.move.replace(/_/g, " ")}) · rope ${t.referee.rope > 0 ? "+" : ""}${t.referee.rope}`) : null,
@@ -327,6 +329,51 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
   }
 
   // ----- status -----
+  async function philosopherVoicesCard(): Promise<HTMLElement> {
+    type V = { key: string; label: string; ready: boolean; description: string; philosophers: string[] };
+    type R = { status: { running: boolean; done: number; total: number; error: string | null }; voices: V[] };
+    const card = h("div", { class: "card" });
+    const draw = async () => {
+      let data: R;
+      try {
+        data = await get<R>("/api/parent/philosopher-voices");
+      } catch {
+        card.replaceChildren(h("h3", {}, "Philosopher voices"), h("p", { class: "muted" }, "Couldn't load."));
+        return;
+      }
+      const ready = data.voices.filter((v) => v.ready).length;
+      const btn = h("button", { class: "btn primary small", disabled: data.status.running }, data.status.running ? `Creating… ${data.status.done}/${data.status.total}` : ready === data.voices.length ? "All voices ready" : `Create ${data.voices.length - ready} voices`) as HTMLButtonElement;
+      if (ready === data.voices.length) btn.disabled = true;
+      btn.addEventListener("click", async () => {
+        try {
+          await send("POST", "/api/parent/philosopher-voices/create");
+          setTimeout(draw, 1500);
+        } catch (err) {
+          toast(err instanceof Error ? err.message : "Couldn't start.");
+        }
+      });
+      card.replaceChildren(
+        h("h3", {}, "Philosopher voices"),
+        h(
+          "p",
+          { class: "muted small" },
+          `Each philosopher speaks with a voice that matches where and when they lived (for example an elderly Greek man for Socrates). These voices are created once in your ElevenLabs account with Voice Design and then reused. Until then, the closest standard voice is used. ${ready} of ${data.voices.length} ready. This uses ${data.voices.length} custom voice slots in ElevenLabs, and your API key needs the "Voices: Write" permission.`,
+        ),
+        btn,
+        h("p", { class: "flag" }, data.status.error ?? ""),
+        h(
+          "details",
+          {},
+          h("summary", {}, "See all voice types"),
+          h("ul", {}, ...data.voices.map((v) => h("li", {}, `${v.ready ? "✅" : "⚪"} ${v.label}: ${v.philosophers.join(", ")}`))),
+        ),
+      );
+      if (data.status.running) setTimeout(draw, 4000);
+    };
+    await draw();
+    return card;
+  }
+
   async function statusTab() {
     const [health, stats] = await Promise.all([
       get<{ providers: { llm: string; stt: string | null; tts: string | null }; problems: string[] }>("/api/health"),
@@ -348,6 +395,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
         h("ul", {}, h("li", {}, `Speech to text: ${stats.sttMs ?? "–"} ms`), h("li", {}, `First words from the coach: ${stats.llmMs ?? "–"} ms`), h("li", {}, `First sound: ${stats.ttsMs ?? "–"} ms`), h("li", {}, `Coach replies: ${stats.turns}`)),
         h("p", { class: "muted small" }, "Times are measured from when the kid stops talking. Target: about 1.5 seconds to first sound."),
       ),
+      await philosopherVoicesCard(),
       h(
         "button",
         {

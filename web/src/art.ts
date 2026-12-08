@@ -129,6 +129,11 @@ const GAME_SVG: Record<string, string> = {
     <circle cx="42" cy="38" r="12" fill="rgba(224,247,251,0.9)" stroke="#1f1a3d" stroke-width="4.5"/>
     <path d="M51 47 L60 57" stroke="#1f1a3d" stroke-width="6" stroke-linecap="round"/>
     <text x="42" y="43" text-anchor="middle" font-family="Arial, sans-serif" font-weight="900" font-size="14" fill="#e11d48">?</text>`,
+  philosopher_arena: `
+    <path d="M6 22 L32 6 L58 22Z" fill="#fff"/><rect x="8" y="22" width="48" height="5" rx="1.5" fill="#fff"/>
+    <rect x="12" y="29" width="6" height="20" fill="#e0e7ff"/><rect x="24" y="29" width="6" height="20" fill="#e0e7ff"/><rect x="36" y="29" width="6" height="20" fill="#e0e7ff"/><rect x="48" y="29" width="6" height="20" fill="#e0e7ff"/>
+    <rect x="6" y="50" width="52" height="6" rx="1.5" fill="#fff"/>
+    <circle cx="32" cy="15" r="3.2" fill="#ffd23f"/>`,
   dinner_table: `
     <ellipse cx="32" cy="44" rx="22" ry="10" fill="#fff"/><ellipse cx="32" cy="43" rx="14" ry="5.5" fill="#ffe8d6"/>
     <path d="M6 30 V52 M2 30 V36 Q6 40 10 36 V30" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>

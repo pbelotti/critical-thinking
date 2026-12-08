@@ -55,6 +55,7 @@ describe("prompts", () => {
     subject: { kind: "subject", title: "fractions" },
     headline: { kind: "headline", text: "9 out of 10 dentists...", source: "An ad", notes: "SECRET NOTES" },
     none: { kind: "none" },
+    philosopher: { kind: "philosopher", philosopherId: "socrates", questionId: null, question: "Should kids get phones?", level: 1 },
   };
   const kids = [{ id: 1, name: "Ana" }, { id: 2, name: "Leo" }];
 
@@ -140,5 +141,57 @@ describe("voice catalog", async () => {
     const c = new VoiceCatalog();
     const ids = new Set(["skeptic", "detective", "time_traveler", "devils_advocate"].map((p) => c.pick({ accent: "american", gender: "male", age: "adult" }, p).id));
     expect(ids.size).toBeGreaterThan(1);
+  });
+});
+
+describe("philosopher content", async () => {
+  const { PHILOSOPHERS } = await import("../src/server/coach/philosophers.js");
+  const { VOICE_ARCHETYPES } = await import("../src/server/coach/philosopher-voices.js");
+  const voiceKeys = new Set(VOICE_ARCHETYPES.map((a) => a.key));
+  const enums: Record<string, string[]> = {
+    skin: ["pale", "fair", "tan", "olive", "brown", "dark"],
+    hair: ["bald", "bald_fringe", "receding", "short", "side_part", "messy", "curly", "afro", "long", "wavy_long", "wig", "topknot", "bob", "updo", "pulled_back"],
+    hairColor: ["white", "grey", "black", "brown", "blond", "red", "auburn"],
+    beard: ["none", "full", "long", "bushy", "short", "goatee", "mustache", "walrus", "wispy", "sideburns", "stubble"],
+    glasses: ["none", "round", "square", "thick"],
+    hat: ["none", "laurel", "scholar", "turban", "beret", "hood", "flat_cap", "skullcap", "headwrap"],
+    outfit: ["toga", "robe", "cross_robe", "monk", "ruff", "coat", "suit", "turtleneck", "shirt", "dress", "sweater"],
+    nose: ["normal", "big", "snub", "long"],
+    brows: ["normal", "bushy", "thin"],
+    extra: ["none", "scroll", "quill", "bowtie", "tie"],
+    face: ["man", "woman"],
+  };
+
+  it("has a big roster with valid, unique entries", () => {
+    expect(PHILOSOPHERS.length).toBeGreaterThanOrEqual(100);
+    const ids = new Set<string>();
+    const qids = new Set<string>();
+    for (const p of PHILOSOPHERS) {
+      expect(ids.has(p.id), p.id).toBe(false);
+      ids.add(p.id);
+      expect(voiceKeys.has(p.voice), `${p.id} voice ${p.voice}`).toBe(true);
+      for (const [field, allowed] of Object.entries(enums)) {
+        const v = (p.look as unknown as Record<string, string | undefined>)[field];
+        if (v !== undefined) expect(allowed, `${p.id} look.${field}=${v}`).toContain(v);
+      }
+      expect(["Ancient", "Medieval", "Renaissance", "Enlightenment", "1800s", "1900s", "Today"]).toContain(p.era);
+      expect(p.questions.length, p.id).toBeGreaterThanOrEqual(3);
+      expect(p.questions.some((q) => q.level <= 2), `${p.id} needs a level 1 or 2 question`).toBe(true);
+      for (const q of p.questions) {
+        expect(qids.has(q.id), q.id).toBe(false);
+        qids.add(q.id);
+        expect([1, 2, 3]).toContain(q.level);
+        expect(q.question.trim().endsWith("?"), q.id).toBe(true);
+        for (const f of [q.position, q.argument, q.objection]) expect(f.length, q.id).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  it("covers the key names and all three levels", async () => {
+    const ids = new Set(PHILOSOPHERS.map((p) => p.id));
+    for (const id of ["socrates", "plato", "aristotle", "confucius", "descartes", "kant", "nietzsche", "simone_de_beauvoir", "peter_singer"]) {
+      expect([...ids].some((x) => x.includes(id.split("_").pop()!)), id).toBe(true);
+    }
+    for (const level of [1, 2, 3]) expect(PHILOSOPHERS.flatMap((p) => p.questions).some((q) => q.level === level)).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import type { Fallacy } from "./content/fallacies.js";
 import type { Level, PersonaId } from "./personas.js";
+import { getPhilosopher, LEVEL_NAMES } from "./philosophers.js";
 
 export type ModeId =
   | "opinion_defense"
@@ -7,13 +8,22 @@ export type ModeId =
   | "explain_back"
   | "spot_trick"
   | "headline_check"
-  | "dinner_table";
+  | "dinner_table"
+  | "philosopher_arena";
 
 export type SessionTopic =
   | { kind: "opinion"; key?: string; title: string; sides: [string, string] }
   | { kind: "subject"; title: string }
   | { kind: "headline"; key?: string; text: string; source: string; notes: string }
-  | { kind: "none" };
+  | { kind: "none" }
+  | {
+      kind: "philosopher";
+      philosopherId: string;
+      /** A question from the philosopher's list, or null for the kid's own question. */
+      questionId: string | null;
+      question: string;
+      level: 1 | 2 | 3;
+    };
 
 export interface KidRef {
   id: number;
@@ -85,7 +95,20 @@ function topicLine(topic: SessionTopic): string {
       return `The headline on screen is: "${topic.text}" It comes from: ${topic.source}. Coach-only notes (never read these out, let the kid discover them): ${topic.notes}`;
     case "none":
       return "";
+    case "philosopher":
+      return philosopherBrief(topic);
   }
+}
+
+/** Coach-only briefing for the philosopher's question. */
+function philosopherBrief(topic: Extract<SessionTopic, { kind: "philosopher" }>): string {
+  const p = getPhilosopher(topic.philosopherId);
+  const q = p?.questions.find((x) => x.id === topic.questionId);
+  if (!p) return `The question is: "${topic.question}"`;
+  if (!q) {
+    return `The kid brought their own question: "${topic.question}" ${p.name} never wrote about this exact question, so answer the way ${p.name} would, from their real core ideas, and say honestly that you are applying your ideas to something new. Pick the position the real ${p.name}'s ideas most clearly point to, and keep it for the whole debate. Difficulty: ${LEVEL_NAMES[topic.level]}.`;
+  }
+  return `The question is: "${q.question}" (difficulty: ${LEVEL_NAMES[q.level]}). Your real position: ${q.position} Your main reasoning: ${q.argument} The best-known objection to your view (coach-only, save it for the reveal unless the kid finds it): ${q.objection}`;
 }
 
 function roundLine(ctx: StageContext): string {
@@ -108,7 +131,7 @@ function recapStage(focus: string): StageDef {
   };
 }
 
-export const MODES: Record<ModeId, ModeDef> = {
+const BASE_MODES: Omit<Record<ModeId, ModeDef>, "philosopher_arena"> = {
   opinion_defense: {
     id: "opinion_defense",
     name: "Opinion defense",
@@ -328,6 +351,57 @@ export const MODES: Record<ModeId, ModeDef> = {
       },
     ],
   },
+};
+
+export const MODES: Record<ModeId, ModeDef> = {
+  ...BASE_MODES,
+  philosopher_arena: {
+  id: "philosopher_arena",
+  name: "Philosopher's Arena",
+  emoji: "🏛️",
+  description: "Debate a famous philosopher. They'll defend their big idea. Can you find the hole in it?",
+  topicKind: "philosopher",
+  kidCount: 1,
+  defaultPersona: "skeptic",
+  recapFocus: "the kid's best objection, what the real philosopher believed, and a famous critic.",
+  stages: [
+    {
+      id: "opening",
+      label: "Opening position",
+      turns: () => 1,
+      instruct: (ctx) =>
+        `${topicLine(ctx.topic)} Introduce yourself in character in one short sentence (your name, and when and where you lived, said simply). Then state your position on the question in one or two plain sentences, using your thought experiment or a vivid everyday example if you have one. Ask the kid: do they agree or disagree, and why?`,
+    },
+    {
+      id: "debate",
+      label: "Cross-examination",
+      turns: by(3, 4),
+      instruct: (ctx) =>
+        `${topicLine(ctx.topic)} ${roundLine(ctx)} Respond to what the kid just said, in character. Defend your position with your own real reasoning, the way you actually argued. If the kid agrees with you, push them to give a better reason or test them with a tricky case. If they disagree, take their point seriously, answer it, and ask one probing question back. If they make a genuinely strong point, admit it is strong, but explain why you still hold your view.`,
+    },
+    {
+      id: "best_shot",
+      label: "Your best shot",
+      turns: () => 1,
+      instruct: (ctx) =>
+        `${topicLine(ctx.topic)} Briefly answer the kid's last point in character, then invite them to give you their very strongest objection to your view, their best shot.`,
+    },
+    {
+      id: "reveal",
+      label: "Final word",
+      turns: () => 0,
+      instruct: (ctx) =>
+        [
+          ctx.timeUp ? "Time is up for today, so wrap up now, warmly." : "The debate is over.",
+          `${topicLine(ctx.topic)}`,
+          "First, in character: respond to the kid's best shot honestly (say how strong it was) and give your final word in one or two sentences, still holding your view.",
+          'Then say "Stepping out of character for a moment," and in plain words: what the real philosopher believed, one famous thinker or idea that disagreed, and that people still debate this today.',
+          "Then name the kid's best thinking move from this debate, and give one question to keep thinking about.",
+          "About 6 short sentences in total. End with a warm goodbye. Do not ask them to reply.",
+        ].join(" "),
+    },
+  ],
+},
 };
 
 export const MODE_IDS = Object.keys(MODES) as ModeId[];
