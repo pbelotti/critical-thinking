@@ -154,7 +154,7 @@ try {
   await page.locator(".topic-tile", { hasText: "Right & wrong" }).click();
   await page.locator(".debate-card").first().waitFor();
   check((await page.locator(".clash").count()) >= 1, "topic groups philosophers who disagree on the same question");
-  check((await page.locator(".debate-card .stance").first().textContent())!.length > 0, "debate cards show the philosopher's side");
+  check(((await page.locator(".debate-card .stance").first().textContent()) ?? "").length > 0, "debate cards show the philosopher's side");
   await page.screenshot({ path: `${SHOTS}/arena-topic.png`, fullPage: true });
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("tab", { name: "🕰️ Timeline" }).click();

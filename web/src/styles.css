@@ -458,3 +458,5 @@ label.check input { width: 22px; height: 22px; }
 .tl-link.argued { border-color: #ef4444; }
 .tl-item.flash .tl-card { animation: tlFlash 1.4s ease-out; }
 @keyframes tlFlash { 0%, 40% { box-shadow: 0 0 0 4px #ffd23f, var(--shadow); } 100% { box-shadow: var(--shadow); } }
+.show-more { align-self: center; }
+.level-tabs + .voice-hint { margin-top: 8px; }

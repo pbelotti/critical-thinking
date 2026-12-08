@@ -875,6 +875,18 @@ async function showPhilosophers(kid: Kid, mode: Mode, state: ArenaState = { tab:
 }
 
 // ---------- one topic: grouped debates ----------
+/** Shows the first `n` items and a "Show N more" button for the rest. */
+function moreList(items: Node[], n: number, label: (rest: number) => string): Node[] {
+  if (items.length <= n + 1) return items;
+  const rest = items.slice(n);
+  const btn = h("button", { class: "btn ghost show-more" }, label(rest.length));
+  btn.addEventListener("click", () => {
+    sfx.tap();
+    btn.replaceWith(...rest);
+  });
+  return [...items.slice(0, n), btn];
+}
+
 function showArenaTopic(kid: Kid, mode: Mode, t: ArenaTopic, arenaState: ArenaState, scroll = 0) {
   const list = philosophers ?? [];
   const map = arenaMap!;
@@ -898,12 +910,20 @@ function showArenaTopic(kid: Kid, mode: Mode, t: ArenaTopic, arenaState: ArenaSt
           "section",
           { class: "clash", style: `--c:${t.color}` },
           h("h3", { class: "clash-q" }, c.question),
-          h("p", { class: "muted small" }, `${members.length} philosophers disagree. Who do you want to argue against?`),
-          ...members.sort((a, b) => a.p.born - b.p.born).map(({ p, q }) => debateCard(kid, mode, p, q, backHere, { showQuestion: q.question !== c.question })),
+          h("p", { class: "muted small" }, `${new Set(members.map((m) => m.p.id)).size} philosophers take a side. Who do you want to argue against?`),
+          ...moreList(
+            members.sort((a, b) => a.p.born - b.p.born).map(({ p, q }) => debateCard(kid, mode, p, q, backHere, { showQuestion: q.question !== c.question })),
+            3,
+            (n) => `Show ${n} more philosopher${n === 1 ? "" : "s"}`,
+          ),
         ),
       ),
       singles.length ? h("h2", { class: "section-title" }, clusters.length ? "More debates" : "Pick a debate") : null,
-      ...singles.map(({ p, q }) => debateCard(kid, mode, p, q, backHere)),
+      ...moreList(
+        singles.map(({ p, q }) => debateCard(kid, mode, p, q, backHere)),
+        6,
+        (n) => `Show ${n} more debates`,
+      ),
       entries.length ? null : h("p", { class: "muted center-text" }, "No debates at this level here yet. Try another level!"),
       ].filter(Boolean) as Node[]),
     );

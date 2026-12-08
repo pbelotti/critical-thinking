@@ -27,16 +27,17 @@ Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt 
 | 🍽️ Dinner-table debate | Two kids, one device, scored on reasoning, not loudness |
 | 🏛️ Philosopher's Arena | Debate a famous philosopher who defends their real view (see below) |
 
-**Philosopher's Arena:** 116 philosophers, from Laozi and Socrates to Peter Singer and Byung-Chul Han, based on the thinkers covered by the *Philosophize This!* podcast. A few were left out because they are mainly novelists, very niche, or their topics don't suit kids. Each has:
-- a cartoon portrait drawn from their famous portraits or busts (`web/src/portrait.ts`), when and where they lived, their big idea and a fun fact;
-- 3–4 debate questions at three levels: 🌱 Starter (everyday life), 🌿 Thinker, 🌳 Deep dive. Kids can also bring their own question;
-- a voice matched to their origin and age (Socrates is an elderly Greek man).
+**Philosopher's Arena:** 117 philosophers, from Laozi and Socrates to Peter Singer and Byung-Chul Han, based on the thinkers covered by the *Philosophize This!* podcast. A few were left out because they are mainly novelists, very niche, or their topics don't suit kids.
+- **🎯 Big questions** (the front door): 9 kid topics such as Right & wrong, Truth & knowing and Tech & the future. Inside a topic, "Pick your opponent" groups philosophers who answer the same question differently, and each debate card shows their side ("Kant says NEVER") with a ⚔️ Debate button. Finished debates get a ✓ and fill the topic's progress bar.
+- **🕰️ Timeline**: every philosopher from oldest to newest, by era, with search, and 93 teacher / inspired-by / argued-with links you can tap to jump between them.
+- **Philosopher page**: cartoon portrait drawn from their famous portraits or busts (`web/src/portrait.ts`), when and where they lived, big idea, fun fact, connections, and 3–4 debates at three levels (🌱 Starter, 🌿 Thinker, 🌳 Deep dive). Kids can also ask their own question.
+- Each has a voice matched to their origin and age (Socrates is an elderly Greek man).
 
-The philosopher always defends their real historical position. They may admit a point is strong, but they never switch sides. At the end they step out of character to explain what they really believed, a famous objection, and the kid's best move. Content lives in `src/server/coach/content/philosophers-*.ts` (writing rules: `docs/philosopher-content-brief.md`).
+The philosopher always defends their real historical position. They may admit a point is strong, but they never switch sides. At the end they step out of character to explain what they really believed, a famous objection, and the kid's best move. Content lives in `src/server/coach/content/` (`philosophers-*.ts`, `question-tags.ts` for topics, sides and groups, `philosopher-links.ts` for the timeline; writing rules: `docs/philosopher-content-brief.md`).
 
 **Philosopher voices:** each voice type (34 are used) is created once with ElevenLabs Voice Design from a written description, then reused. In the Parent area → Status, press **Create voices**. Your ElevenLabs API key needs the **Voices: Write** permission (and **Voices: Read** for the account voice list), and your plan needs enough custom voice slots. Until the voices are created, the closest standard voice is used.
 
-**Content:** 116 philosophers with 360 questions, 30 debate questions, 11 fallacies (6 for younger kids), 25 made-up headlines and ads. Parents can add more; kids can suggest topics for a parent to approve.
+**Content:** 117 philosophers with 363 questions, 30 debate questions, 11 fallacies (6 for younger kids), 25 made-up headlines and ads. Parents can add more; kids can suggest topics for a parent to approve.
 
 **Safety:**
 - A family password unlocks the app, and a separate parent PIN protects the parent area.
