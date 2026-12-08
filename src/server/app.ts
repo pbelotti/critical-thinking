@@ -1,0 +1,411 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import cookie from "@fastify/cookie";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { z } from "zod";
+import { clearCookies, hasFamily, hasParent, RateLimiter, safeEqual, setFamily, setParent } from "./auth.js";
+import { configProblems, type Config } from "./config.js";
+import { Engine, EngineError, levelOf, topicTitle, type Sink, type TurnEvent } from "./coach/engine.js";
+import { MODES, MODE_IDS, isModeId } from "./coach/modes.js";
+import { PERSONAS, PERSONA_IDS, isPersonaId, personaAllowed } from "./coach/personas.js";
+import { checkContent } from "./coach/safety.js";
+import type { LlmProvider } from "./providers/llm.js";
+import type { SttProvider, TtsProvider } from "./providers/speech.js";
+import type { Store } from "./store.js";
+
+export interface AppDeps {
+  cfg: Config;
+  store: Store;
+  llm: LlmProvider;
+  stt: SttProvider | null;
+  tts: TtsProvider | null;
+  logger?: boolean;
+  webDir?: string;
+}
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+const kidSchema = z.object({
+  name: z.string().trim().min(1).max(30),
+  level: z.enum(["younger", "older"]),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#4f7cff"),
+  dailyMinutesCap: z.number().int().min(5).max(240).default(30),
+  unlockedPersonas: z.array(z.enum(PERSONA_IDS as [string, ...string[]])).default([]),
+});
+
+const newSessionSchema = z.object({
+  kidIds: z.array(z.number().int().positive()).min(1).max(2),
+  persona: z.string().refine(isPersonaId, "unknown persona"),
+  mode: z.string().refine(isModeId, "unknown mode"),
+  contentId: z.number().int().positive().optional(),
+  subject: z.string().max(200).optional(),
+});
+
+const textTurnSchema = z.object({
+  text: z.string().min(1).max(2000),
+  speakerKidId: z.number().int().positive().optional(),
+});
+
+const contentSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("topic"),
+    level: z.enum(["all", "older"]).default("all"),
+    category: z.string().trim().min(1).max(40).default("Family"),
+    title: z.string().trim().min(5).max(200),
+    sides: z.tuple([z.string().trim().min(1).max(120), z.string().trim().min(1).max(120)]),
+  }),
+  z.object({
+    type: z.literal("headline"),
+    level: z.enum(["all", "older"]).default("all"),
+    category: z.string().trim().min(1).max(40).default("Parent-added"),
+    text: z.string().trim().min(5).max(300),
+    source: z.string().trim().min(2).max(200),
+    notes: z.string().trim().max(500).default(""),
+  }),
+]);
+
+const suggestionSchema = z.object({
+  kidId: z.number().int().positive(),
+  title: z.string().trim().min(5).max(200),
+  sides: z.tuple([z.string().trim().min(1).max(120), z.string().trim().min(1).max(120)]),
+});
+
+export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; engine: Engine }> {
+  const { cfg, store, llm, stt, tts } = deps;
+  const app = Fastify({
+    logger: deps.logger ?? false,
+    bodyLimit: 15 * 1024 * 1024,
+    trustProxy: true,
+  });
+  const engine = new Engine({ store, llm, tts, cfg, log: app.log });
+  const loginLimiter = new RateLimiter(10, 15 * 60_000);
+  const turnLimiter = new RateLimiter(40, 5 * 60_000);
+  const sessionLimiter = new RateLimiter(20, 60 * 60_000);
+  const secureCookies = cfg.isProduction;
+
+  await app.register(cookie, { secret: cfg.sessionSecret || "dev-only-secret-change-me-dev-only-secret" });
+
+  app.addContentTypeParser(/^audio\/.*/, { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+  app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+
+  app.addHook("onSend", async (_req, reply) => {
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "no-referrer");
+    reply.header("Permissions-Policy", "microphone=(self), camera=()");
+  });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof EngineError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof z.ZodError) return reply.status(400).send({ error: "Invalid request", details: err.issues });
+    const status = (err as { statusCode?: number }).statusCode ?? 500;
+    if (status >= 500) app.log.error(err);
+    return reply.status(status).send({ error: status >= 500 ? "Something went wrong." : (err as Error).message });
+  });
+
+  const requireFamily = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!hasFamily(req)) return reply.status(401).send({ error: "Please enter the family password." });
+  };
+  const requireParent = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!hasParent(req)) return reply.status(401).send({ error: "Parent PIN required." });
+  };
+
+  // ---------------- public ----------------
+  app.get("/api/health", async () => ({
+    ok: true,
+    providers: { llm: llm.name, stt: stt?.name ?? null, tts: tts?.name ?? null },
+    problems: configProblems(cfg),
+  }));
+
+  app.post("/api/login", async (req, reply) => {
+    if (!loginLimiter.allow(`login:${req.ip}`)) return reply.status(429).send({ error: "Too many tries. Wait a few minutes." });
+    const { password } = z.object({ password: z.string().max(200) }).parse(req.body);
+    if (!cfg.familyPassword || !safeEqual(password, cfg.familyPassword)) {
+      return reply.status(401).send({ error: "That's not the family password." });
+    }
+    setFamily(reply, secureCookies);
+    return { ok: true };
+  });
+
+  app.post("/api/logout", async (_req, reply) => {
+    clearCookies(reply);
+    return { ok: true };
+  });
+
+  app.get("/api/me", async (req) => ({
+    family: hasFamily(req),
+    parent: hasParent(req),
+    features: { voiceInput: !!stt, voiceOutput: !!tts, practiceRobot: llm.name === "fake" },
+  }));
+
+  // ---------------- family (kids) ----------------
+  app.register(async (r) => {
+    r.addHook("preHandler", requireFamily);
+
+    r.get("/api/catalog", async () => ({
+      personas: PERSONA_IDS.map((id) => {
+        const p = PERSONAS[id];
+        return { id, name: p.name, emoji: p.emoji, tagline: p.tagline, defaultLevels: p.defaultLevels };
+      }),
+      modes: MODE_IDS.map((id) => {
+        const m = MODES[id];
+        return { id, name: m.name, emoji: m.emoji, description: m.description, topicKind: m.topicKind, kidCount: m.kidCount, defaultPersona: m.defaultPersona };
+      }),
+    }));
+
+    r.get("/api/kids", async () => {
+      const kids = await store.listKids();
+      return Promise.all(
+        kids.map(async (k) => ({
+          id: k.id,
+          name: k.name,
+          level: k.level,
+          color: k.color,
+          minutesLeft: Math.max(0, Math.floor(k.dailyMinutesCap - (await store.minutesUsedToday(k.id, cfg.sessionMinutes)))),
+          personas: PERSONA_IDS.filter((p) => personaAllowed(p, k.level, k.unlockedPersonas)),
+        })),
+      );
+    });
+
+    r.get("/api/content", async (req) => {
+      const q = z.object({ type: z.enum(["topic", "headline"]), kidIds: z.string().default("") }).parse(req.query);
+      const ids = q.kidIds.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+      const kids = ids.length ? await store.getKids(ids) : [];
+      const level = kids.length ? levelOf(kids) : "younger";
+      const rows = await store.listContent({ type: q.type, level, approved: true });
+      return rows.map((c) => ({ id: c.id, category: c.category, level: c.level, ...c.body, notes: undefined }));
+    });
+
+    r.post("/api/suggestions", async (req, reply) => {
+      const body = suggestionSchema.parse(req.body);
+      const [kid] = await store.getKids([body.kidId]);
+      if (!kid) return reply.status(404).send({ error: "Kid not found." });
+      const check = await checkContent(llm, `${body.title} (${body.sides.join(" vs ")})`, "all").catch(() => ({ allowed: true, reason: "" }));
+      if (!check.allowed) return reply.status(400).send({ error: "Let's try a different topic idea." });
+      await store.addContent({
+        type: "topic",
+        level: kid.level === "older" ? "older" : "all",
+        category: "Kid ideas",
+        body: { title: body.title, sides: body.sides },
+        source: "kid",
+        approved: false,
+        suggestedBy: kid.id,
+      });
+      return { ok: true, message: "Great idea! A parent will check it soon." };
+    });
+
+    r.post("/api/sessions", async (req) => {
+      if (!sessionLimiter.allow(`session:${req.ip}`)) throw new EngineError(429, "That's a lot of sessions! Take a break and try later.");
+      const body = newSessionSchema.parse(req.body);
+      const topic = body.contentId ? { contentId: body.contentId } : body.subject !== undefined ? { subject: body.subject } : { none: true as const };
+      const session = await engine.createSession({
+        kidIds: body.kidIds,
+        persona: body.persona as never,
+        mode: body.mode as never,
+        topic,
+      });
+      return publicSession(session);
+    });
+
+    r.get("/api/sessions/:id", async (req) => {
+      const id = idParam(req);
+      const session = await store.getSession(id);
+      if (!session) throw new EngineError(404, "Session not found.");
+      const turns = await store.listTurns(id);
+      return { ...publicSession(session), turns: turns.map((t) => ({ role: t.role, text: t.text, speakerKidId: t.speakerKidId })) };
+    });
+
+    r.get("/api/sessions/:id/scores", async (req) => {
+      const session = await store.getSession(idParam(req));
+      if (!session) throw new EngineError(404, "Session not found.");
+      return { scores: session.scores ?? null };
+    });
+
+    r.post("/api/sessions/:id/start", async (req, reply) => {
+      const id = idParam(req);
+      await streamEvents(reply, (sink) => engine.start(id, sink));
+    });
+
+    r.post("/api/sessions/:id/finish", async (req, reply) => {
+      const id = idParam(req);
+      await streamEvents(reply, (sink) => engine.finish(id, sink));
+    });
+
+    r.post("/api/sessions/:id/turn", async (req, reply) => {
+      if (!turnLimiter.allow(`turn:${req.ip}`)) throw new EngineError(429, "Whoa, slow down! Take a breath and try again in a minute.");
+      const id = idParam(req);
+      const contentType = String(req.headers["content-type"] ?? "");
+      if (contentType.startsWith("application/json")) {
+        const body = textTurnSchema.parse(req.body);
+        await streamEvents(reply, (sink) => engine.kidTurn(id, { text: body.text, speakerKidId: body.speakerKidId }, sink));
+        return;
+      }
+      if (!stt) throw new EngineError(400, "Voice input isn't set up. Type your answer instead.");
+      const audio = req.body as Buffer;
+      if (!Buffer.isBuffer(audio) || audio.length < 500) throw new EngineError(400, "That was too short. Hold the button while you talk.");
+      const speakerKidId = Number((req.query as Record<string, string>).speakerKidId) || undefined;
+      const t0 = Date.now();
+      let text: string;
+      try {
+        text = await stt.transcribe(audio, contentType.split(";")[0]);
+      } catch (err) {
+        app.log.warn({ err: String(err) }, "speech-to-text failed");
+        throw new EngineError(502, "I couldn't hear that. Try again, or type your answer.");
+      }
+      const sttMs = Date.now() - t0;
+      if (!text) throw new EngineError(400, "I didn't catch any words. Try again?");
+      await streamEvents(reply, (sink) => engine.kidTurn(id, { text, speakerKidId, sttMs }, sink));
+    });
+  });
+
+  // ---------------- parent ----------------
+  app.register(async (r) => {
+    r.post("/api/parent/login", async (req, reply) => {
+      if (!hasFamily(req)) return reply.status(401).send({ error: "Please enter the family password." });
+      if (!loginLimiter.allow(`pin:${req.ip}`)) return reply.status(429).send({ error: "Too many tries. Wait a few minutes." });
+      const { pin } = z.object({ pin: z.string().max(50) }).parse(req.body);
+      if (!cfg.parentPin || !safeEqual(pin, cfg.parentPin)) return reply.status(401).send({ error: "Wrong PIN." });
+      setParent(reply, secureCookies);
+      return { ok: true };
+    });
+
+    r.register(async (p) => {
+      p.addHook("preHandler", requireParent);
+
+      p.get("/api/parent/kids", async () => store.listKids());
+      p.post("/api/parent/kids", async (req) => store.createKid(kidSchema.parse(req.body)));
+      p.put("/api/parent/kids/:id", async (req) => {
+        const kid = await store.updateKid(idParam(req), kidSchema.parse(req.body));
+        if (!kid) throw new EngineError(404, "Kid not found.");
+        return kid;
+      });
+      p.delete("/api/parent/kids/:id", async (req) => {
+        await store.deleteKid(idParam(req));
+        return { ok: true };
+      });
+
+      p.get("/api/parent/sessions", async (req) => {
+        const q = z.object({ kidId: z.coerce.number().int().positive().optional() }).parse(req.query);
+        const sessions = await store.listSessions({ kidId: q.kidId, limit: 100 });
+        return sessions.map((s) => ({ ...publicSession(s), summary: s.summary, scores: s.scores, flagged: s.flagged }));
+      });
+
+      p.get("/api/parent/sessions/:id", async (req) => {
+        const id = idParam(req);
+        const s = await store.getSession(id);
+        if (!s) throw new EngineError(404, "Session not found.");
+        const turns = await store.listTurns(id);
+        return { ...publicSession(s), summary: s.summary, scores: s.scores, flagged: s.flagged, topic: s.topic, turns };
+      });
+
+      p.get("/api/parent/stats", async () => store.latencyStats(7));
+
+      p.get("/api/parent/content", async () => {
+        const rows = await store.listContent({});
+        return rows.filter((c) => c.type !== "fallacy");
+      });
+
+      p.post("/api/parent/content", async (req) => {
+        const body = contentSchema.parse(req.body);
+        const text = body.type === "topic" ? `${body.title} (${body.sides.join(" vs ")})` : `${body.text} (source: ${body.source})`;
+        const check = await checkContent(llm, text, body.level);
+        if (!check.allowed) throw new EngineError(400, `This doesn't fit the topic rules: ${check.reason}`);
+        const content =
+          body.type === "topic"
+            ? { title: body.title, sides: body.sides }
+            : { text: body.text, source: body.source, notes: body.notes || "Investigate who made it, what they want, what's missing and how to check it." };
+        return store.addContent({ type: body.type, level: body.level, category: body.category, body: content, source: "parent", approved: true });
+      });
+
+      p.patch("/api/parent/content/:id", async (req) => {
+        const { approved } = z.object({ approved: z.boolean() }).parse(req.body);
+        await store.setContentApproved(idParam(req), approved);
+        return { ok: true };
+      });
+
+      p.delete("/api/parent/content/:id", async (req) => {
+        await store.deleteContent(idParam(req));
+        return { ok: true };
+      });
+    });
+  });
+
+  // ---------------- static web app ----------------
+  const webDir = deps.webDir ?? path.resolve(here, "../web");
+  if (fs.existsSync(path.join(webDir, "index.html"))) {
+    await app.register(fastifyStatic, { root: webDir, prefix: "/", index: ["index.html"] });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith("/api/")) return reply.status(404).send({ error: "Not found" });
+      return reply.type("text/html").sendFile("index.html");
+    });
+  }
+
+  return { app, engine };
+}
+
+function idParam(req: FastifyRequest): number {
+  const id = Number((req.params as { id: string }).id);
+  if (!Number.isInteger(id) || id <= 0) throw new EngineError(400, "Bad id.");
+  return id;
+}
+
+function publicSession(s: {
+  id: number;
+  kidIds: number[];
+  persona: string;
+  mode: string;
+  topic: Parameters<typeof topicTitle>[0];
+  state: { sides?: { kidId: number; side: string }[] };
+  startedAt: Date;
+  endedAt: Date | null;
+}) {
+  const topic =
+    s.topic.kind === "headline"
+      ? { kind: s.topic.kind, text: s.topic.text, source: s.topic.source }
+      : s.topic.kind === "opinion"
+        ? { kind: s.topic.kind, title: s.topic.title, sides: s.topic.sides }
+        : s.topic;
+  return {
+    id: s.id,
+    kidIds: s.kidIds,
+    persona: s.persona,
+    mode: s.mode,
+    topic,
+    title: topicTitle(s.topic),
+    sides: s.state.sides ?? null,
+    startedAt: s.startedAt,
+    endedAt: s.endedAt,
+  };
+}
+
+/**
+ * Streams engine events as newline-delimited JSON. Errors raised before the
+ * first event become a normal JSON error response with the right status.
+ */
+async function streamEvents(reply: FastifyReply, run: (sink: Sink) => Promise<void>): Promise<void> {
+  let started = false;
+  const write = (e: TurnEvent) => {
+    if (!started) {
+      started = true;
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "X-Content-Type-Options": "nosniff",
+      });
+    }
+    reply.raw.write(JSON.stringify(e) + "\n");
+  };
+  try {
+    await run(write);
+  } catch (err) {
+    if (!started) throw err;
+    const message = err instanceof EngineError ? err.message : "Something went wrong. Try again.";
+    reply.log.error(err);
+    write({ type: "error", message });
+  }
+  if (started) reply.raw.end();
+}

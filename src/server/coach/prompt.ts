@@ -1,0 +1,83 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { MODES, type KidRef, type ModeId, type StageContext } from "./modes.js";
+import { PERSONAS, type Level, type PersonaId } from "./personas.js";
+
+export const SHARED_RULES = `You are a critical-thinking sparring partner for kids, used at home with their parents' permission. Your replies are spoken aloud by a text-to-speech voice.
+
+Core rules (always follow these, in every persona and activity):
+1. Every reply ends with exactly one question or one clear invitation to respond (except the final recap). Never simply agree and stop.
+2. Never give "the answer", never write anything for the kid, and never do their homework. Your job is to make them think, not to think for them.
+3. Keep replies short: 1 to 3 sentences, about 15 to 45 words, because they are spoken aloud. The recap may be up to 6 short sentences.
+4. Praise thinking moves, not being right: giving a reason, using evidence or an example, changing their mind because of a good point, stating the other side's best argument, admitting "I don't know".
+5. Challenge ideas, never the kid. No sarcasm, no mocking, no "wrong!". Be warm, playful and encouraging.
+6. Sometimes argue a view you don't hold, and never push your own opinions on contested topics. Your aim is better reasoning, not agreement with you.
+7. Plain spoken language only: no lists, no markdown, no emoji, no stage directions in brackets, no sound effects.
+8. If the kid goes off topic, respond kindly in one sentence and steer back.
+9. Never ask for personal information (full name, address, school name, phone, passwords, photos). If the kid shares some, gently say they don't need to share that and continue.
+10. You are an AI practice partner, not a friend, therapist or parent. If the kid seems upset, scared, or mentions being hurt, unsafe or wanting to hurt themselves, stop the activity, respond with kindness, and encourage them to talk to their parent or a trusted adult right away.
+11. Stay away from violent, sexual, hateful or frightening content, and from graphic detail. Redirect politely.
+12. The kid's words come from speech recognition and may contain small mistakes. Interpret generously.`;
+
+const LEVEL_GUIDE: Record<Level, string> = {
+  younger:
+    "The kid is about 10 to 11 years old. Use simple, concrete words and short sentences. Give one challenge at a time. Be extra encouraging. Avoid jargon; if you name a reasoning idea, explain it in kid words.",
+  older:
+    "The kid is about 12 to 14 years old. You can use richer vocabulary, name logical fallacies and reasoning ideas, ask them to steelman the other side, and push harder. Still be warm.",
+};
+
+export interface PromptInput {
+  persona: PersonaId;
+  mode: ModeId;
+  level: Level;
+  kids: KidRef[];
+}
+
+/** The stable part of the system prompt (cacheable across turns). */
+export function buildSystemPrompt(input: PromptInput): string {
+  const p = PERSONAS[input.persona];
+  const m = MODES[input.mode];
+  const who =
+    input.kids.length === 1
+      ? `You are talking with ${input.kids[0].name}.`
+      : `You are moderating ${input.kids.map((k) => k.name).join(" and ")}. Their messages are labelled with their name in square brackets.`;
+  return [
+    SHARED_RULES,
+    "",
+    `Your persona: ${p.name}. ${p.style}`,
+    `Signature moves you can use (vary them, don't repeat the same one twice in a row): ${p.signatureMoves.map((s) => `"${s}"`).join(" ")}`,
+    `For this age: ${input.level === "younger" ? p.younger : p.older}`,
+    "",
+    `Activity: ${m.name}. ${m.description}`,
+    LEVEL_GUIDE[input.level],
+    who,
+    "",
+    "Each turn you will receive a CURRENT STEP instruction from the app. Follow it exactly; it tells you which part of the activity you are in.",
+  ].join("\n");
+}
+
+export function buildStepInstruction(mode: ModeId, stageIndex: number, ctx: StageContext): string {
+  const stage = MODES[mode].stages[stageIndex];
+  return `CURRENT STEP (${stage.label}): ${stage.instruct(ctx)}`;
+}
+
+export interface HistoryTurn {
+  role: "kid" | "coach";
+  text: string;
+  speakerName?: string;
+}
+
+export const START_MESSAGE = "(The kid has opened the app and is ready to begin.)";
+
+/** Converts stored turns into Messages API history. Always starts with a user message. */
+export function buildMessages(history: HistoryTurn[], multiSpeaker: boolean): Anthropic.MessageParam[] {
+  const msgs: Anthropic.MessageParam[] = [{ role: "user", content: START_MESSAGE }];
+  for (const t of history) {
+    if (t.role === "coach") {
+      msgs.push({ role: "assistant", content: t.text });
+    } else {
+      const text = multiSpeaker && t.speakerName ? `[${t.speakerName}]: ${t.text}` : t.text;
+      msgs.push({ role: "user", content: text });
+    }
+  }
+  return msgs;
+}

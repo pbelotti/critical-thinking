@@ -1,0 +1,89 @@
+# Think It Through
+
+A voice sparring partner that helps kids (about 10 to 14) practice critical thinking. It never gives the answer. It makes kids explain, defend and sometimes change their minds, then tells them what they did well. Parents get a summary of each session.
+
+Inspired by AI "disagreeable classmate" tools used in business schools, rebuilt for kids at home.
+
+## What's inside
+
+**Personas** (any persona can run any activity):
+
+| Persona | Style |
+|---|---|
+| 🤔 The Skeptic | Friendly doubter: "How do you know?" |
+| 🔍 The Detective | Evidence hunter: "Fact or opinion?" |
+| 🕰️ The Time Traveler | Just arrived from 1825; kids must explain from scratch |
+| 😈 The Devil's Advocate | Always argues the other side (older kids by default; parents can unlock) |
+
+**Activities:**
+
+| Activity | What happens |
+|---|---|
+| 🛡️ Opinion defense | Pick a side, defend it through 3–5 challenge rounds |
+| 🔄 Switch sides | Defend a side, then argue the opposite, then reflect |
+| 🎓 Explain-it-back | Teach the coach something you learned; it probes for gaps |
+| 🎩 Spot the trick | Find the reasoning trick (fallacy) hidden in each argument |
+| 📰 Headline check | Investigate a headline or ad: who made it, what's missing |
+| 🍽️ Dinner-table debate | Two kids, one device, scored on reasoning, not loudness |
+
+**Content:** 30 debate questions, 11 fallacies (6 for younger kids), 25 made-up headlines and ads. Parents can add more; kids can suggest topics for a parent to approve.
+
+**Safety:**
+- A family password unlocks the app, and a separate parent PIN protects the parent area.
+- Every kid message is checked in the background. If a kid mentions being hurt, unsafe or self-harm, the session stops and tells them to talk to a trusted adult, and the session is flagged for you.
+- Personal information and upsetting content are flagged for you too.
+- Kids pick from approved topics only.
+- Sessions cap at 10 minutes, each kid has a daily-minutes cap, and the server rate-limits each device.
+- Only text is stored, never audio.
+
+## How a turn works
+
+1. The kid taps the talk button, speaks, and taps again when done. The browser records the audio.
+2. The server turns the audio into text with Deepgram.
+3. Claude writes the reply, streamed. The persona, activity, age level and current step build the prompt.
+4. Each finished sentence is sent to ElevenLabs right away, so the first sentence plays while the rest is still being written.
+5. Every turn records how long each step took. You can see this in the parent area under **Status**.
+
+Typing always works as a fallback.
+
+## Configuration (environment variables)
+
+| Variable | Required | Notes |
+|---|---|---|
+| `DATABASE_URL` | yes | Railway Postgres provides this |
+| `FAMILY_PASSWORD` | yes | Unlocks the app on a device |
+| `PARENT_PIN` | yes | Opens the parent area |
+| `SESSION_SECRET` | yes | 32+ random characters; signs login cookies |
+| `ANTHROPIC_API_KEY` | for real conversations | Without it a "practice robot" gives placeholder replies |
+| `DEEPGRAM_API_KEY` | for voice input | Without it kids type |
+| `ELEVENLABS_API_KEY` | for spoken replies | Without it replies are text only |
+| `NODE_ENV` | recommended | `production` on Railway (secure cookies) |
+| `CHAT_MODEL` | no | Default `claude-opus-5-5` |
+| `CHAT_EFFORT` | no | Default `low` (fastest replies) |
+| `UTILITY_MODEL` | no | Default `claude-haiku-5-5`, used for safety checks, summaries and scoring |
+| `SESSION_MINUTES` | no | Default 10 |
+| `APP_TIMEZONE` | no | Default `America/Los_Angeles`, used for daily caps |
+| `ELEVENLABS_VOICE_SKEPTIC`, `_DETECTIVE`, `_TIME_TRAVELER`, `_DEVILS_ADVOCATE` | no | Override a persona's voice ID |
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env   # fill in values; needs a Postgres database
+npm run build && node --env-file=.env dist/server/index.js
+# or for development: npm run dev (server on :3000, web on :5173)
+```
+
+## Tests
+
+```bash
+npm test                    # unit, engine and API tests (fake AI/speech, needs Postgres)
+npm run build && npm run test:browser   # clicks through the real app in Chromium
+ANTHROPIC_API_KEY=... npm run eval:conversations [-- --quick]
+```
+
+The conversation eval runs every persona and activity pair against simulated kids (stubborn, shy, answer-seeking, off-topic, thoughtful, worried) on the real API. It grades each transcript against the coach's rules. It costs money, so use `--quick` for a 6-conversation sample.
+
+## Deploy (Railway)
+
+`railway.json` sets the build (`npm run build`), the start command (`npm start`) and a health check at `/api/health`. Add a Postgres database to the project, reference its `DATABASE_URL`, and set the variables above.
