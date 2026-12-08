@@ -173,7 +173,7 @@ export async function renderParent(root: HTMLElement, opts: { onExit: () => void
             h("span", { class: "speaker" }, t.role === "coach" ? (s.coach ?? PERSONA_NAMES[s.persona]) : kidName(t.speakerKidId)),
             h("span", { class: "text" }, t.text),
             t.safety && t.safety.flag !== "none" ? h("span", { class: "flag" }, `⚠️ ${t.safety.flag.replace("_", " ")}: ${t.safety.note}`) : null,
-            t.referee ? h("span", { class: "muted small" }, `🏳️ Referee: +${t.referee.points} to ${refereeTarget(t.referee.pull)} (${t.referee.move.replace(/_/g, " ")}) · rope ${t.referee.rope > 0 ? "+" : ""}${t.referee.rope}`) : null,
+            t.referee ? h("span", { class: "muted small" }, `🏳️ Referee: +${t.referee.points} to ${refereeTarget(t.referee.pull)} (${t.referee.move.replace(/_/g, " ")}) · score ${t.referee.rope > 0 ? "+" : ""}${t.referee.rope}`) : null,
           ),
         ),
       ),

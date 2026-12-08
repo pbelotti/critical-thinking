@@ -90,12 +90,12 @@ export async function judgeTurn(
   const pullOptions = dinner ? input.kids.map((k) => String(k.id)) : ["kid", "coach"];
   const sides = input.sides?.map((s) => `${s.kid.name} (id ${s.kid.id}) argues: ${s.side}`).join("; ");
   const raw = await llm.json<{ pull: string; points: number; move: string; comment: string }>({
-    system: `You are the referee of a friendly thinking game for kids aged 10 to 14. You are NOT the coach. You judge one exchange at a time and award "pull" on a tug-of-war rope.
+    system: `You are the referee of a friendly thinking game for kids aged 10 to 14. You are NOT the coach. You judge one exchange at a time and award points on a debate scoreboard ("pull" means who earns them).
 ${dinner ? `Two kids debate. Award the pull to whichever kid made the better reasoning move in this exchange (usually the one who just spoke, if they reasoned well; otherwise the other kid). Sides: ${sides}.` : `It's the kid versus the coach. The kid pulls when they make a good thinking move. The coach pulls only when the kid clearly dodges, repeats themselves with no reason, or misses the point.`}
 Scoring is about HOW they think, never which opinion they hold, and never about grammar, length or speech-recognition typos.
 points: 1 = small move, 2 = solid move, 3 = excellent move. Be generous and encouraging with kids: most real attempts earn the kid at least 1. Give the coach at most 2.
 move: the single best label for what happened.
-comment: an upbeat sports-commentator line of at most 10 words, addressed to the kid by name if helpful, no emoji. Example: "Huge pull! Ana backs it up with a real example!"`,
+comment: an upbeat sports-commentator line of at most 10 words, addressed to the kid by name if helpful, no emoji. Example: "Huge move! Ana backs it up with a real example!" Never mention ropes, pulling or tug-of-war.`,
     prompt: `Activity: ${MODES[input.mode].name}.
 Coach said: """${input.coachLine.slice(0, 1200)}"""
 ${input.speaker.name} replied: """${input.kidText.slice(0, 1200)}"""`,

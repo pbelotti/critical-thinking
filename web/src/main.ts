@@ -272,7 +272,7 @@ function showHome() {
             "button",
             { class: "versus-tile", onclick: () => (sfx.tap(), showDinnerPick()) },
             h("span", { class: "versus-emoji" }, "🍽️"),
-            h("span", { class: "versus-text" }, h("strong", {}, "Dinner-table debate"), h("span", {}, "Two players face off. Best reasoning wins the rope!")),
+            h("span", { class: "versus-text" }, h("strong", {}, "Dinner-table debate"), h("span", {}, "Two players face off. Best reasoning wins!")),
             h("span", { class: "chev" }, "›"),
           )
         : null,
@@ -1091,13 +1091,13 @@ class TugOfWar {
   constructor(private left: Side, private right: Side, private single: boolean) {
     this.knot = h("div", { class: "tug-knot" }, h("span", {}, "🚩"));
     this.rope = h("div", { class: "tug-rope" }, h("div", { class: "tug-mid" }), this.knot);
-    this.caption = h("div", { class: "tug-caption", "aria-live": "polite" }, "Make a good thinking move to pull the rope!");
+    this.caption = h("div", { class: "tug-caption", "aria-live": "polite" }, "Make a good thinking move to take the lead!");
     this.pops = h("div", { class: "tug-pops" });
     this.leftEl = h("div", { class: "tug-side left", style: `--c:${left.color}` }, left.face, h("span", {}, left.name));
     this.rightEl = h("div", { class: "tug-side right", style: `--c:${right.color}` }, right.face, h("span", {}, right.name));
     this.el = h(
       "section",
-      { class: "tug", style: `--lc:${left.color};--rc:${right.color}`, "aria-label": "Tug of war score" },
+      { class: "tug", style: `--lc:${left.color};--rc:${right.color}`, "aria-label": "Debate score" },
       h("div", { class: "tug-row" }, this.leftEl, this.rope, this.rightEl),
       this.caption,
       this.pops,
@@ -1138,12 +1138,12 @@ class TugOfWar {
     const r = this.right.name;
     if (this.single) {
       if (v >= 60) return `${l} is crushing it! 💪`;
-      if (v >= 20) return `${l} is pulling ahead!`;
+      if (v >= 20) return `${l} is taking the lead!`;
       if (v > -20) return "Neck and neck!";
-      return `${r} is ahead. Give a reason to pull back!`;
+      return `${r} is ahead. Give a reason to catch up!`;
     }
-    if (v >= 20) return `${l} is pulling ahead!`;
-    if (v <= -20) return `${r} is pulling ahead!`;
+    if (v >= 20) return `${l} is taking the lead!`;
+    if (v <= -20) return `${r} is taking the lead!`;
     return "Neck and neck!";
   }
 }
@@ -1424,7 +1424,7 @@ async function showEnd(session: Session, selected: Kid[], mode: Mode, persona: P
     const leftId = session.sides?.[0]?.kidId ?? selected[0].id;
     const left = selected.find((k) => k.id === leftId) ?? selected[0];
     const right = selected.find((k) => k.id !== left.id) ?? selected[1];
-    title = rope > 15 ? `${left.name} wins the rope!` : rope < -15 ? `${right.name} wins the rope!` : "It's a tie! Great debate!";
+    title = rope > 15 ? `${left.name} wins the debate!` : rope < -15 ? `${right.name} wins the debate!` : "It's a tie! Great debate!";
     stars = 3;
   } else {
     stars = rope >= 40 ? 3 : rope > -20 ? 2 : 1;

@@ -118,7 +118,7 @@ export async function kidProgress(db: Db, kidId: number, timeZone: string): Prom
     { id: "open", name: "Open Mind", emoji: "💡", description: "Change your mind for a good reason", earned: count("changed_mind") >= 1 },
     { id: "tricks", name: "Trick Spotter", emoji: "🎩", description: "Spot 5 reasoning tricks", earned: count("spotted_trick") >= 5 },
     { id: "teacher", name: "Great Teacher", emoji: "🎓", description: "Explain something clearly 5 times", earned: count("explained_clearly") >= 5 },
-    { id: "rope", name: "Rope Champion", emoji: "🏆", description: "Win the tug-of-war by a mile", earned: wonRope },
+    { id: "rope", name: "Debate Champion", emoji: "🏆", description: "Win a debate by a mile", earned: wonRope },
     { id: "explorer", name: "Explorer", emoji: "🧭", description: `Play all ${MODE_IDS.length} games, including Dinner-table with a sibling (${MODE_IDS.filter((m) => modes.has(m)).length}/${MODE_IDS.length})`, earned: MODE_IDS.every((m) => modes.has(m)) },
     { id: "coaches", name: "Met the Crew", emoji: "🎭", description: "Play with 3 different coaches", earned: personas.size >= 3 },
     { id: "thinkers", name: "Met the Thinkers", emoji: "🏛️", description: "Debate 3 different philosophers", earned: philosophers.size >= 3 },
