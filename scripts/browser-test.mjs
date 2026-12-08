@@ -145,29 +145,42 @@ try {
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByText("Pick a game").waitFor();
 
-  // Philosopher's Arena: gallery -> Socrates -> level tabs -> question -> debate with his portrait -> recap.
+  // Philosopher's Arena: topics -> topic -> debate card; timeline -> philosopher page -> debate -> recap.
   await page.locator(".game-card", { hasText: "Philosopher's Arena" }).click();
-  await page.getByText("Pick a philosopher").waitFor();
-  const starters = await page.locator(".ph-card").count();
-  check(starters >= 8 && starters <= 20, `gallery opens on a short "Start here" list (${starters})`);
-  await page.locator(".chip", { hasText: /^All$/ }).click();
-  const phCount = await page.locator(".ph-card").count();
-  check(phCount >= 100, `philosopher gallery lists the roster (${phCount})`);
-  check((await page.locator(".ph-card svg").count()) === phCount, "every philosopher has a cartoon portrait");
+  await page.locator(".topic-tile").first().waitFor();
+  const tiles = await page.locator(".topic-tile").count();
+  check(tiles >= 8, `arena opens on big-question topics (${tiles})`);
+  await page.screenshot({ path: `${SHOTS}/arena-topics.png`, fullPage: true });
+  await page.locator(".topic-tile", { hasText: "Right & wrong" }).click();
+  await page.locator(".debate-card").first().waitFor();
+  check((await page.locator(".clash").count()) >= 1, "topic groups philosophers who disagree on the same question");
+  check((await page.locator(".debate-card .stance").first().textContent())!.length > 0, "debate cards show the philosopher's side");
+  await page.screenshot({ path: `${SHOTS}/arena-topic.png`, fullPage: true });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("tab", { name: "🕰️ Timeline" }).click();
+  await page.locator(".tl-item").first().waitFor();
+  const phCount = await page.locator(".tl-item").count();
+  check(phCount >= 100, `timeline lists the roster (${phCount})`);
+  check((await page.locator(".tl-item svg").count()) === phCount, "every philosopher has a cartoon portrait");
+  check((await page.locator(".tl-link").count()) >= 30, "timeline shows teacher, inspiration and rival links");
   await page.screenshot({ path: `${SHOTS}/philosophers.png` });
-  await page.getByLabel("Search philosophers").fill("socrates");
-  await page.locator(".ph-card", { hasText: "Socrates" }).click();
+  await page.getByLabel("Search philosophers").fill("plato");
+  await page.locator(".tl-card", { hasText: "Plato" }).first().click();
+  await page.getByRole("heading", { name: "Plato" }).waitFor();
+  check((await page.locator(".tl-link", { hasText: "Socrates" }).count()) >= 1, "philosopher page links to their teacher");
+  await page.locator(".tl-link", { hasText: "Socrates" }).first().click();
   await page.getByRole("heading", { name: "Socrates" }).waitFor();
   check((await page.locator(".ph-facts", { hasText: "BCE" }).count()) === 1, "philosopher page shows when and where they lived");
   const tabs = await page.locator(".level-tabs .seg-btn").count();
   check(tabs >= 2, `level tabs are shown (${tabs})`);
-  await page.locator(".level-tabs .seg-btn").nth(1).click();
+  check(await page.locator(".own-q").isHidden(), "own-question form starts tucked away");
+  await page.getByRole("button", { name: /Got your own question/ }).click();
+  check(await page.locator(".own-q").isVisible(), "own-question link opens the form");
   await page.screenshot({ path: `${SHOTS}/philosopher.png`, fullPage: true });
-  await page.locator(".level-tabs .seg-btn").nth(0).click();
   const phCreated = page.waitForRequest((r) => r.url().endsWith("/api/sessions") && r.method() === "POST");
-  await page.locator(".topic-card").first().click();
+  await page.locator(".debate-card .debate-go").first().click();
   const phBody = (await phCreated).postDataJSON();
-  check(phBody.persona === "philosopher" && phBody.philosopherId === "socrates" && !!phBody.questionId, "debate starts with Socrates and the chosen question");
+  check(phBody.persona === "philosopher" && phBody.philosopherId === "socrates" && !!phBody.questionId, "⚔️ Debate starts with Socrates and the chosen question");
   await page.locator(".bubble.coach").first().waitFor();
   check((await page.locator(".coach-face svg").count()) === 1, "Socrates' portrait is the coach face");
   check((await page.locator(".tug", { hasText: "Socrates" }).count()) === 1, "tug-of-war names Socrates");
@@ -184,7 +197,10 @@ try {
   await page.screenshot({ path: `${SHOTS}/philosopher-recap.png`, fullPage: true });
   check((await page.locator(".recap-portrait svg, svg.recap-portrait").count()) === 1, "philosopher recap shows the portrait");
   check((await page.locator(".move-chip").count()) >= 1, "recap lists the kid's best moves");
-  await page.getByRole("button", { name: "Pick another game" }).click();
+  await page.getByRole("button", { name: "Play again" }).click();
+  await page.locator(".topic-tile").first().waitFor();
+  check((await page.locator(".topic-count", { hasText: "✓ 1" }).count()) === 1, "finished debate is ticked off on its topic");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByText("Pick a game").waitFor();
   await page.getByRole("button", { name: "Back", exact: true }).click();
 

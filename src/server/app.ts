@@ -16,6 +16,7 @@ import type { SttProvider, TtsProvider } from "./providers/speech.js";
 import { kidProgress } from "./progress.js";
 import { ACCENTS, DEFAULT_VOICE, PREVIEW_LINES, VoiceCatalog } from "./coach/voices.js";
 import { PHILOSOPHERS } from "./coach/philosophers.js";
+import { CLUSTERS, LINKS, QUESTION_TAGS, TOPICS } from "./coach/philosophy-map.js";
 import { getArchetype, PhilosopherVoices } from "./coach/philosopher-voices.js";
 import type { Store } from "./store.js";
 
@@ -230,9 +231,24 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
         idea: p.idea,
         fact: p.fact,
         look: p.look,
-        questions: p.questions.map((q) => ({ id: q.id, level: q.level, question: q.question })),
+        questions: p.questions.map((q) => ({ id: q.id, level: q.level, question: q.question, ...QUESTION_TAGS[q.id] })),
       })),
     );
+
+    r.get("/api/philosophy-map", async () => ({ topics: TOPICS, clusters: CLUSTERS, links: LINKS }));
+
+    /** Philosopher question ids this kid has finished a debate on (for the ✓ marks). */
+    r.get("/api/kids/:id/debated", async (req) => {
+      const { rows } = await store.db.query<{ qid: string }>(
+        `SELECT DISTINCT s.topic_json->>'questionId' AS qid
+           FROM sessions s
+          WHERE $1 = ANY(s.kid_ids) AND s.mode = 'philosopher_arena' AND s.ended_at IS NOT NULL
+            AND s.topic_json->>'questionId' IS NOT NULL
+            AND EXISTS (SELECT 1 FROM turns t WHERE t.session_id = s.id AND t.role = 'kid')`,
+        [idParam(req)],
+      );
+      return { questionIds: rows.map((r) => r.qid) };
+    });
 
     r.post("/api/philosophers/:id/preview", async (req) => {
       if (!previewLimiter.allow(`preview:${req.ip}`)) throw new EngineError(429, "Let's save the voices for the real game!");

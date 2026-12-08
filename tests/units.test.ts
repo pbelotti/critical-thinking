@@ -195,3 +195,42 @@ describe("philosopher content", async () => {
     for (const level of [1, 2, 3]) expect(PHILOSOPHERS.flatMap((p) => p.questions).some((q) => q.level === level)).toBe(true);
   });
 });
+
+describe("arena map content", async () => {
+  const { PHILOSOPHERS } = await import("../src/server/coach/philosophers.js");
+  const { QUESTION_TAGS, CLUSTERS, LINKS, TOPIC_IDS } = await import("../src/server/coach/philosophy-map.js");
+  const qids = PHILOSOPHERS.flatMap((p) => p.questions.map((q) => ({ id: q.id, ph: p.id })));
+  const ids = new Set(PHILOSOPHERS.map((p) => p.id));
+
+  it("tags every question with a topic and a short stance", () => {
+    for (const { id } of qids) {
+      const t = QUESTION_TAGS[id];
+      expect(t, id).toBeTruthy();
+      expect(TOPIC_IDS, id).toContain(t.topic);
+      expect(t.stance.split(" ").length, id).toBeLessThanOrEqual(4);
+    }
+    expect(Object.keys(QUESTION_TAGS).length).toBe(qids.length);
+    for (const topic of TOPIC_IDS) expect(qids.filter((q) => QUESTION_TAGS[q.id].topic === topic).length, topic).toBeGreaterThanOrEqual(8);
+  });
+
+  it("clusters group different philosophers on the same topic", () => {
+    for (const c of CLUSTERS) {
+      const members = qids.filter((q) => QUESTION_TAGS[q.id].cluster === c.id);
+      expect(new Set(members.map((m) => m.ph)).size, c.id).toBeGreaterThanOrEqual(2);
+      expect(members.every((m) => QUESTION_TAGS[m.id].topic === c.topic), c.id).toBe(true);
+    }
+    for (const t of Object.values(QUESTION_TAGS)) if (t.cluster) expect(CLUSTERS.some((c) => c.id === t.cluster), t.cluster).toBe(true);
+  });
+
+  it("links connect real philosophers", () => {
+    expect(LINKS.length).toBeGreaterThanOrEqual(40);
+    const seen = new Set<string>();
+    for (const l of LINKS) {
+      expect(ids.has(l.from) && ids.has(l.to), `${l.from}->${l.to}`).toBe(true);
+      expect(l.from).not.toBe(l.to);
+      const key = `${l.from}>${l.to}`;
+      expect(seen.has(key), key).toBe(false);
+      seen.add(key);
+    }
+  });
+});

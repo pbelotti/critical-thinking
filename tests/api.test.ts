@@ -208,3 +208,27 @@ describe("philosopher's arena api", () => {
     expect(voices.json().voices.find((v: { key: string }) => v.key === "greek_old_m")).toBeTruthy();
   });
 });
+
+describe("arena map and progress", () => {
+  it("serves topics, clusters and links, tags every question, and tracks finished debates", async () => {
+    const cookie = await login();
+    const map = (await ctx.app.inject({ method: "GET", url: "/api/philosophy-map", headers: { cookie } })).json();
+    expect(map.topics.length).toBe(9);
+    const list = (await ctx.app.inject({ method: "GET", url: "/api/philosophers", headers: { cookie } })).json();
+    const qs = list.flatMap((p: { questions: { topic?: string; stance?: string }[] }) => p.questions);
+    expect(qs.every((q: { topic?: string; stance?: string }) => q.topic && q.stance)).toBe(true);
+
+    const pcookie = await parentLogin(cookie);
+    const kid = (await ctx.app.inject({ method: "POST", url: "/api/parent/kids", headers: { cookie: pcookie }, payload: { name: "Ana", level: "older" } })).json();
+    const qid = list.find((p: { id: string }) => p.id === "socrates").questions[0].id;
+    const s = (await ctx.app.inject({ method: "POST", url: "/api/sessions", headers: { cookie }, payload: { kidIds: [kid.id], persona: "philosopher", mode: "philosopher_arena", philosopherId: "socrates", questionId: qid } })).json();
+    const empty = (await ctx.app.inject({ method: "GET", url: `/api/kids/${kid.id}/debated`, headers: { cookie } })).json();
+    expect(empty.questionIds).toEqual([]);
+    await ctx.app.inject({ method: "POST", url: `/api/sessions/${s.id}/start`, headers: { cookie } });
+    await ctx.app.inject({ method: "POST", url: `/api/sessions/${s.id}/turn`, headers: { cookie }, payload: { text: "I think you should admit it." } });
+    await ctx.app.inject({ method: "POST", url: `/api/sessions/${s.id}/finish`, headers: { cookie } });
+    await Promise.all(ctx.engine.background);
+    const done = (await ctx.app.inject({ method: "GET", url: `/api/kids/${kid.id}/debated`, headers: { cookie } })).json();
+    expect(done.questionIds).toEqual([qid]);
+  });
+});
