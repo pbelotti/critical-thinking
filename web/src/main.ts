@@ -1358,13 +1358,21 @@ function showSession(session: Session, selected: Kid[], mode: Mode, persona: Per
       sfx.recStop();
       buzz();
       const blob = await recorder.stop();
-      if (!blob) {
+      if (!(blob instanceof Blob)) {
         activeMic = null;
         setBusy(false);
         updateSpeaker();
+        if (blob === "silent") {
+          void send("POST", "/api/client-log", { kind: "silent_recording", ms: recorder.lastDurationMs }).catch(() => {});
+          return toast("Your mic didn't pick anything up. Tap the mic and try again, or type instead.");
+        }
         return toast("Tap once to start, talk, then tap again when you're done.");
       }
-      await runStream(`/api/sessions/${session.id}/turn?speakerKidId=${kidId}`, { headers: { "Content-Type": blob.type.split(";")[0] }, body: blob }, "Listening to you…");
+      await runStream(
+        `/api/sessions/${session.id}/turn?speakerKidId=${kidId}&ms=${recorder.lastDurationMs}`,
+        { headers: { "Content-Type": blob.type.split(";")[0] }, body: blob },
+        "Listening to you…",
+      );
       return;
     }
     if (busy || ended) return;

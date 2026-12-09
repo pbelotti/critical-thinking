@@ -235,6 +235,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
       })),
     );
 
+    /** Small diagnostics from the browser (e.g. a recording that came back silent). */
+    r.post("/api/client-log", async (req) => {
+      const body = z.object({ kind: z.string().max(40), ms: z.number().optional() }).parse(req.body);
+      req.log.warn({ ...body, ua: req.headers["user-agent"] }, "client report");
+      return { ok: true };
+    });
+
     r.get("/api/philosophy-map", async () => ({ topics: TOPICS, clusters: CLUSTERS, links: LINKS }));
 
     /** Philosopher question ids this kid has finished a debate on (for the ✓ marks). */
@@ -367,7 +374,14 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; e
       }
       if (!stt) throw new EngineError(400, "Voice input isn't set up. Type your answer instead.");
       const audio = req.body as Buffer;
-      if (!Buffer.isBuffer(audio) || audio.length < 500) throw new EngineError(400, "That was too short. Hold the button while you talk.");
+      const recordedMs = Number((req.query as Record<string, string>).ms) || 0;
+      req.log.info({ bytes: Buffer.isBuffer(audio) ? audio.length : 0, recordedMs, contentType, ua: req.headers["user-agent"] }, "voice turn");
+      if (!Buffer.isBuffer(audio) || audio.length < 500) {
+        throw new EngineError(
+          400,
+          recordedMs > 1500 ? "Your mic didn't pick anything up. Tap the mic and try again, or type instead." : "That was too short. Tap the mic, talk, then tap again.",
+        );
+      }
       const speakerKidId = Number((req.query as Record<string, string>).speakerKidId) || undefined;
       const t0 = Date.now();
       let text: string;
